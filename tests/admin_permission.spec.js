@@ -4,32 +4,44 @@
 //   npx playwright test tests/admin_permission.spec.js --project=setup --project=chromium
 //
 // Màn hình danh sách "Permissions": danh sách TOÀN BỘ quyền (permission) của hệ thống (API permission/manage/list, filters.sasEntityId luôn = [1]).
-//  - Filter: Name ("name", input, không phân biệt hoa thường, khớp 1 phần), URL ("url", input), Category ("category", input),
-//    Type ("types", dropdown chọn NHIỀU: BYPASS CREATE DELETE EDIT EXECUTE EXPORT IMPORT LIST VIEW), Public ("public", dropdown chọn 1: False / True, gửi boolean).
-//    Filter rỗng thì KHÔNG gửi key đó lên API.
-//  - Cột ID / Name / URL / Type / Category sort được (sortBy id | name | url | type | category); Public và Roles không sort. Cột ID đang là mặc định (id desc):
-//    click đầu tiên về "không sort" và KHÔNG gọi API, click 2 = asc, click 3 = desc. 4 cột còn lại: asc -> desc -> về mặc định (id desc).
-//  - Cột Public là tag True / False; cột Roles là các tag cấp (Admin / House / Master Agent / Agent) suy ra từ hierarchyMap [1..4] của quyền
-//    (quyền Public = true có hierarchyMap null nên Roles trống). Cột Action chỉ có 1 icon Update (/admin/permission/update/{id}); KHÔNG có View, xoá, Export, chọn dòng.
-//  - Add New -> /admin/permission/create: Permission Name, API Url, Type (dropdown View/Create/Edit/Delete/Export/Bypass/Execute/Import/List), Category, Public (True / False).
-//    Chọn Public = False thì hiện thêm "Roles" (checkbox Admin / House / Master Agent / Agent, bắt buộc chọn ít nhất 1). Tất cả đều bắt buộc, KHÔNG có kiểm tra định dạng / độ dài.
-//    Save gọi permission/create {name, url, type, category, isPublic, hierarchyMap (chỉ khi Public = False)}; thành công thì toast Success và quay về danh sách.
-//  - Update: permission/view {id} nạp form giống Create; Save gọi permission/update {id, name, url, type, category, isPublic, hierarchyMap}.
+// Mỗi quyền có tên (Name), URL, cờ Public và danh sách "capabilities" (mỗi capability = { category, type, hierarchyMap }):
+//   - capability cho biết quyền này thuộc nhóm (category) nào, loại thao tác (type) gì, và cấp (hierarchy 1..4) nào được dùng.
+//   - Quyền Public = true KHÔNG có capability; quyền Public = false luôn có >= 1 capability.
+//  - Filter: Name ("name", input, không phân biệt hoa thường, khớp 1 phần, tự cắt khoảng trắng đầu/cuối), URL ("url", input),
+//    Category ("category", input, tìm trong category của các capability), Type ("types", dropdown chọn NHIỀU: CREATE DELETE EDIT EXECUTE EXPORT IMPORT LIST VIEW,
+//    quyền khớp khi có ÍT NHẤT 1 capability thuộc loại đó), Public ("public", dropdown chọn 1: False / True, gửi boolean).
+//    Filter rỗng thì KHÔNG gửi key đó lên API. Filter / số dòng / sort được app nhớ ở localStorage
+//    (DEV-admin_permission_filter, DEV-admin_permission_page_size, sorter__admin_permission) và nạp lại sau reload.
+//  - Bảng 6 cột: ID / Name / URL / Public / Capabilities / Action. ID / Name / URL sort được (sortBy id | name | url); Public, Capabilities, Action không sort.
+//    Cột ID đang là mặc định (id desc): click đầu tiên về "không sort" và KHÔNG gọi API, click 2 = asc, click 3 = desc.
+//    Name / URL: asc -> desc -> về mặc định (id desc).
+//  - Cột Public là tag True / False. Cột Capabilities là nút "N Items" (N = số capability): N = 0 thì nút bị khoá; N >= 1 mở hộp thoại
+//    "Capabilities - <tên quyền> (N Items)" gồm bảng # / Category / Type / Roles (Roles là các tag cấp Admin / House / Master Agent / Agent), có phân trang riêng
+//    (mặc định 20 / page; 10 / 20 / 50 / 100), đóng bằng nút X (Close) hoặc Esc. Cột Action chỉ có 1 icon Update (/admin/permission/update/{id});
+//    KHÔNG có View, xoá, Export, chọn dòng.
+//  - Add New -> /admin/permission/create: Permission Name, API Url, Public (True / False). Chọn Public = False thì hiện thêm bảng "Capabilities"
+//    (cột Category Permission / Type / Roles / Delete) + nút "Add Capability"; mỗi dòng: Category (ô gõ tự do, gợi ý theo permission/list), Type
+//    (List View Create Edit Delete Execute Export Import), Roles (checkbox Admin / House / Master Agent / Agent, bắt buộc >= 1), nút Delete (xoá dòng, không hỏi xác nhận).
+//    Public = False bắt buộc có >= 1 capability, 2 dòng cùng Category + Type bị báo "Duplicate capability".
+//    Save gọi permission/create {name, url, isPublic, capabilities:[{category, type, hierarchyMap}]} (Public = True thì capabilities = []);
+//    thành công thì toast Success và quay về danh sách.
+//  - Update: permission/view {id} nạp form giống Create; Save gọi permission/update {id, name, url, isPublic, capabilities}.
 //
 // AN TOÀN DỮ LIỆU:
 //  - Mọi describe trừ cuối là "chỉ đọc": request ghi (permission/create, permission/update) bị chặn ở tầng mạng (route.abort); test kiểm tra payload / thông báo
 //    dùng route.fulfill trả response GIẢ (request KHÔNG tới server). afterEach so sánh chính xác request ghi bắt được (watchWrites) với danh sách được phép (allowedWrites).
-//    Quyền có sẵn của team chỉ bị thao tác bằng request GIẢ, không bao giờ bị ghi thật.
+//    Quyền có sẵn của team chỉ bị thao tác bằng request GIẢ, không bao giờ bị ghi thật. permission/list (gợi ý Category của form) là request ĐỌC.
 //  - Describe cuối "CRUD (ghi dữ liệu thật)" được gắn cờ RUN_FULL_TESTS (tests/helpers/flags.js, xem RUN_FULL_TESTS.md):
 //    RUN_FULL_TESTS=false (mặc định) -> cả nhóm bị skip, KHÔNG gửi request ghi nào; =true -> mới chạy.
-//    Nhóm này chạy tuần tự, CHỈ thao tác trên 1 quyền QA (name "QA_UI_PERM_<timestamp>", category "QA_UI_CATEGORY", Public = False, Roles = Admin):
-//      * Màn hình KHÔNG có chức năng xoá quyền -> quyền QA KHÔNG dọn được bằng UI, nên test chỉ TẠO khi chưa có quyền QA_UI_PERM_ nào (tối đa 1 lần trong cả vòng đời),
-//        các lần chạy sau dùng lại quyền đó. Mọi test sửa (name / url / category / Roles / Public) đều khôi phục về giá trị gốc trong finally + afterAll.
-//      * Không có test "tạo trùng": dữ liệu hiện tại có sẵn quyền trùng tên (server có vẻ không chặn trùng) nên tạo trùng thật sẽ sinh thêm bản ghi rác không xoá được.
+//    Nhóm này chạy tuần tự, CHỈ thao tác trên 1 quyền QA (name "QA_UI_PERM_<timestamp>", capability category "QA_UI_CATEGORY", Public = False, capability VIEW cho Admin):
+//      * Màn hình KHÔNG có chức năng xoá quyền (API cũng không có endpoint xoá) -> quyền QA KHÔNG dọn được bằng UI, nên test chỉ TẠO khi chưa có quyền
+//        QA_UI_PERM_ nào (tối đa 1 lần trong cả vòng đời), các lần chạy sau dùng lại quyền đó. Mọi test sửa (name / url / capability / Public)
+//        đều khôi phục về giá trị gốc trong finally + afterAll.
+//      * Không có test "tạo trùng": dữ liệu hiện tại có sẵn quyền trùng tên (server không chặn trùng tên) nên tạo trùng thật sẽ sinh thêm bản ghi rác không xoá được.
 //      * afterEach kiểm tra mọi request ghi chỉ nhắm vào quyền QA này (permission/update có id = id quyền QA; permission/create chỉ với name QA_UI_PERM_...).
-//  - Không hard-code dữ liệu: quyền dùng cho test đều lấy từ response list.
+//  - Không hard-code dữ liệu: quyền / category dùng cho test đều lấy từ response list / permission/list.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
+const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
 
@@ -43,8 +55,8 @@ test.use({
 const URL = "/admin/permission";
 
 // Đúng thứ tự hiển thị
-const COLUMNS = ["ID", "Name", "URL", "Type", "Public", "Category", "Roles", "Action"];
-const COL = { id: 0, name: 1, url: 2, type: 3, public: 4, category: 5, roles: 6, action: 7 };
+const COLUMNS = ["ID", "Name", "URL", "Public", "Capabilities", "Action"];
+const COL = { id: 0, name: 1, url: 2, public: 3, capabilities: 4, action: 5 };
 const FILTERS = [
   ["name", "Name"],
   ["url", "URL"],
@@ -60,9 +72,9 @@ const DEFAULT_BODY = {
   sortDirection: "desc",
   filters: { sasEntityId: [1] },
 };
-const SORTABLE = { ID: "id", Name: "name", URL: "url", Type: "type", Category: "category" };
-const TYPE_FILTER_OPTIONS = ["BYPASS", "CREATE", "DELETE", "EDIT", "EXECUTE", "EXPORT", "IMPORT", "LIST", "VIEW"];
-const TYPE_FORM_OPTIONS = ["View", "Create", "Edit", "Delete", "Export", "Bypass", "Execute", "Import", "List"];
+const SORTABLE = { ID: "id", Name: "name", URL: "url" };
+const TYPE_FILTER_OPTIONS = ["CREATE", "DELETE", "EDIT", "EXECUTE", "EXPORT", "IMPORT", "LIST", "VIEW"];
+const TYPE_FORM_OPTIONS = ["List", "View", "Create", "Edit", "Delete", "Execute", "Export", "Import"];
 const HIERARCHY = { 1: "Admin", 2: "House", 3: "Master Agent", 4: "Agent" }; // hierarchyMap -> tên cấp (checkbox Roles value 1..4)
 const QA_PREFIX = "QA_UI_PERM_"; // name của quyền QA: QA_UI_PERM_<timestamp>
 const QA_CATEGORY = "QA_UI_CATEGORY";
@@ -71,13 +83,17 @@ const QA_CATEGORY = "QA_UI_CATEGORY";
 const MSG = {
   name: "Please enter Permission Name",
   url: "Please enter API Url",
-  type: "Please enter Type",
-  category: "Please enter Category",
-  status: "Please select status", // lỗi của ô Public (chưa chọn) và cả của ô Roles (Public = False nhưng chưa chọn cấp nào)
+  status: "Please select status", // lỗi của ô Public (chưa chọn)
+  noCaps: "At least one capability is required", // Public = False nhưng chưa có dòng capability nào
+  category: "Please enter category",
+  type: "Please select type",
+  roles: "Please select at least one role",
+  duplicate: "Duplicate capability",
   noEntries: "There are no entries found",
 };
 
-// Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI (permission/create, permission/update)
+// Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI (permission/create, permission/update).
+// permission/list (gợi ý Category của form) và permission/manage/list đều khớp "/list" nên là request đọc.
 const READ = /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)/;
 
 // ---------------------------------------------------------------------------
@@ -88,6 +104,7 @@ const reqOf = (r) => (typeof r.request === "function" ? r.request() : r);
 const post = (r) => reqOf(r).method() === "POST";
 const endsWith = (s) => (r) => post(r) && reqOf(r).url().endsWith(s);
 const isList = endsWith("/permission/manage/list");
+const isPermList = endsWith("/permission/list"); // gợi ý Category cho form Create / Update
 const isView = endsWith("/permission/view");
 const isCreate = endsWith("/permission/create");
 const isUpdate = endsWith("/permission/update");
@@ -96,10 +113,16 @@ const exact = (s) => new RegExp(`^\\s*${s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"
 const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 const num = (s) => parseFloat(String(s).replace(/[,%+]/g, ""));
 const asc = (a, b) => a - b;
-const typeLabel = (t) => t.charAt(0) + t.slice(1).toLowerCase(); // "CREATE" -> "Create" (nhãn trong form)
-const rolesOf = (x) => (x.hierarchyMap ?? []).map((h) => HIERARCHY[h]); // tag Roles mong đợi của 1 quyền
+const typeLabel = (t) => t.charAt(0) + t.slice(1).toLowerCase(); // "CREATE" -> "Create" (nhãn trong form / hộp thoại)
+const sortedMap = (c) => [...(c.hierarchyMap ?? [])].sort(asc);
+const rolesOf = (c) => sortedMap(c).map((h) => HIERARCHY[h]); // tag Roles mong đợi của 1 capability
+const capKey = (c) => `${c.category}|${c.type}|${sortedMap(c).join(",")}`; // so sánh capability không phụ thuộc thứ tự
+const capKeys = (caps) => (caps ?? []).map(capKey).sort();
+const capPlain = (c) => ({ category: c.category, type: c.type, hierarchyMap: c.hierarchyMap });
+const itemsText = (n) => `${n} Items`; // nhãn nút ở cột Capabilities
+const hasCap = (x, pred) => (x.capabilities ?? []).some(pred);
 
-// Bảng chính (luôn là .ant-table đầu tiên trong DOM)
+// Bảng chính (luôn là .ant-table đầu tiên trong DOM; hộp thoại Capabilities được thêm SAU CÙNG)
 const table = (page) => page.locator(".ant-table").first();
 const rows = (page) => table(page).locator("tbody tr.ant-table-row");
 const rowAt = (page, i) => rows(page).nth(i);
@@ -108,13 +131,15 @@ const th = (page, name) => table(page).locator("thead th").filter({ hasText: exa
 const rowOfId = (page, id) => rows(page).filter({ has: page.locator("td:first-child").filter({ hasText: exact(String(id)) }) });
 // Icon hành động của 1 dòng (chỉ có 1: Update)
 const actionIcon = (row) => row.locator(".column-actions svg").first();
+// Nút "N Items" ở cột Capabilities của dòng i
+const capBtn = (page, i) => cellAt(page, i, COL.capabilities).locator("button");
 
 const summary = (page) => page.getByText(/^Showing \d+ - \d+ of [\d,]+ records$/);
 const searchBtn = (page) => page.getByRole("button", { name: "search Search" });
 const addBtn = (page) => page.getByRole("button", { name: /Add New/ });
 const breadcrumb = (page) => page.locator("nav.ant-breadcrumb");
 const filterToggle = (page) => page.locator(".NextGen-list-layout__filter-control__filter-btn");
-const pageSizeSelect = (page) => page.locator(".ant-pagination-options .ant-select");
+const pageSizeSelect = (page) => page.locator(".ant-pagination-options .ant-select").first();
 const toasts = (page) => page.locator(".Toastify__toast");
 const openOptions = (page) =>
   page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option");
@@ -122,18 +147,37 @@ const tooltip = (page, text) => page.locator(".ant-tooltip:not(.ant-tooltip-hidd
 const columnBtn = (page) => page.locator("button.NextGen-popover-manage-column__buton");
 const columnPopover = (page) => page.locator(".NextGen-popover-manage-column");
 
+// Hộp thoại Capabilities (role=dialog)
+const capDialog = (page) => dialog(page);
+const capDialogRows = (page) =>
+  capDialog(page)
+    .locator("tbody tr.ant-table-row")
+    .evaluateAll((trs) =>
+      trs.map((tr) => ({
+        no: tr.children[0].innerText.trim(),
+        category: tr.children[1].innerText.trim(),
+        type: tr.children[2].innerText.trim(),
+        roles: [...tr.children[3].querySelectorAll(".ant-tag")].map((t) => t.innerText.trim()),
+      })),
+    );
+
 // Form Create / Update
 const saveBtn = (page) => page.getByRole("button", { name: "Save", exact: true });
 const cancelBtn = (page) => page.getByRole("button", { name: /Cancel$/ });
 const nameInput = (page) => page.locator("#name");
 const urlInput = (page) => page.locator("#url");
-const categoryInput = (page) => page.locator("#category");
-const typeSelect = (page) => page.locator(".ant-select").filter({ has: page.locator("#type") });
 const publicRadio = (page, value) => page.locator("label.ant-radio-wrapper").filter({ hasText: exact(value ? "True" : "False") });
-const roleBox = (page, h) => page.locator("label.ant-checkbox-wrapper").filter({ has: page.locator(`input[value="${h}"]`) });
-const roleChecked = (page) => page.locator("input[type=checkbox]:checked");
 const formErrors = (page) => page.locator(".ant-form-item-explain-error");
-const rolesItem = (page) => page.locator(".ant-form-item").filter({ has: page.locator("input[type=checkbox]") });
+const formLabels = (page) => page.locator("label").filter({ hasText: /^(Permission Name|API Url|Public|Capabilities)$/ });
+// Bảng Capabilities của form (chỉ có khi Public = False)
+const capTable = (page) => page.locator("form .ant-table");
+const capRows = (page) => capTable(page).locator("tbody tr.ant-table-row");
+const capRow = (page, i) => capRows(page).nth(i);
+const capCategoryInput = (page, i) => capRow(page, i).locator("input[id$=_category]");
+const capTypeSelect = (page, i) => capRow(page, i).locator(".ant-select").filter({ has: page.locator("input[id$=_type]") });
+const capRoleBox = (page, i, h) => capRow(page, i).locator("label.ant-checkbox-wrapper").filter({ has: page.locator(`input[value="${h}"]`) });
+const capDelete = (page, i) => capRow(page, i).locator('button[aria-label="Delete"]');
+const addCapBtn = (page) => page.getByRole("button", { name: /Add Capability/ });
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
@@ -175,8 +219,14 @@ async function reloadFull(page, action) {
 }
 const reloadBy = async (page, action) => (await reloadFull(page, action)).body;
 
+// Đổi sang 200 dòng / trang (để lấy nhiều quyền hơn cho các test cần dữ liệu đặc biệt). Trả về { body, json }
+async function loadAll(page) {
+  await pageSizeSelect(page).click();
+  return reloadFull(page, () => openOptions(page).filter({ hasText: "200 / page" }).click());
+}
+
 // Bấm Reset và gom MỌI request list gửi đi cho tới khi mạng yên; trả về danh sách body (request cuối = trạng thái bảng cuối cùng).
-// Lưu ý: Reset CHỈ gọi lại API khi filter đang áp dụng khác mặc định.
+// Lưu ý: Reset CHỈ gọi lại API khi filter / sort đang áp dụng khác mặc định.
 async function resetBodies(page) {
   const bodies = [];
   const onRequest = (r) => {
@@ -205,13 +255,13 @@ async function columnValues(page, name) {
   return rows(page).evaluateAll((trs, i) => trs.map((tr) => tr.children[i].innerText.replace(/\s+/g, " ").trim()), idx);
 }
 
-// Toàn bộ ô của bảng ở trang hiện tại: [{ cells: [text...], tags: [[tag...]...], publicClass }]
+// Toàn bộ ô của bảng ở trang hiện tại: [{ cells: [text...], publicClass, capDisabled }]
 const tableMatrix = (page) =>
   rows(page).evaluateAll((trs) =>
     trs.map((tr) => ({
       cells: [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim()),
-      tags: [...tr.children].map((td) => [...td.querySelectorAll(".ant-tag")].map((t) => t.innerText.trim())),
-      publicClass: tr.children[4]?.querySelector(".ant-tag")?.className ?? "",
+      publicClass: tr.children[3]?.querySelector(".ant-tag")?.className ?? "",
+      capDisabled: tr.children[4]?.querySelector("button")?.disabled ?? null,
     })),
   );
 
@@ -274,6 +324,21 @@ async function mockWrites(page, response) {
 }
 const MOCK_OK = { status: "success", messageCode: "SUCCESS", message: "OK", data: {} };
 
+// --- Hộp thoại Capabilities ---
+async function openCaps(page, i) {
+  await capBtn(page, i).click();
+  await expect(capDialog(page)).toBeVisible();
+}
+
+async function closeCaps(page) {
+  await capDialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(capDialog(page)).toHaveCount(0);
+}
+
+// Dòng hộp thoại mong đợi của 1 danh sách capability: "category|Type|Admin,House" (không phụ thuộc thứ tự dòng)
+const expectedDialogKeys = (caps) => caps.map((c) => `${c.category}|${typeLabel(c.type)}|${rolesOf(c).join(",")}`).sort();
+const actualDialogKeys = async (page) => (await capDialogRows(page)).map((r) => `${r.category}|${r.type}|${r.roles.join(",")}`).sort();
+
 // --- Form Create / Update ---
 // Từ danh sách vào form Create (bấm Add New)
 async function openCreate(page) {
@@ -283,9 +348,23 @@ async function openCreate(page) {
   await expect(nameInput(page)).toBeVisible();
 }
 
+// Đọc các dòng capability đang hiển thị trong form: [{ category, type (IN HOA), hierarchyMap }]
+async function readFormCaps(page) {
+  const n = await capRows(page).count();
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const category = await capCategoryInput(page, i).inputValue();
+    const type = norm(await capTypeSelect(page, i).locator(".ant-select-selection-item").innerText().catch(() => "")).toUpperCase();
+    const hierarchyMap = [];
+    for (const h of [1, 2, 3, 4]) if (await capRoleBox(page, i, h).locator("input").isChecked()) hierarchyMap.push(h);
+    out.push({ category, type, hierarchyMap });
+  }
+  return out;
+}
+
 // Từ danh sách vào màn hình Update của dòng i. Trả về permission/view response (data)
 async function openUpdate(page, i) {
-  // Lưu ý: sau khi vừa Save form Update (cùng phiên SPA) rồi mở lại Update, app KHÔNG gọi lại permission/view -> không chờ vô hạn
+  // Lưu ý: sau khi vừa Save form Update (cùng phiên SPA) rồi mở lại Update, app có thể KHÔNG gọi lại permission/view -> không chờ vô hạn
   const viewRes = page.waitForResponse(isView, { timeout: 8000 }).catch(() => null);
   await actionIcon(rowAt(page, i)).click();
   await expect(page).toHaveURL(/\/admin\/permission\/update\/\d+$/);
@@ -294,36 +373,48 @@ async function openUpdate(page, i) {
   if (res) {
     const data = (await res.json()).data;
     await expect(nameInput(page)).toHaveValue(data.name);
+    await expect(capRows(page)).toHaveCount(data.isPublic ? 0 : data.capabilities.length);
     return data;
   }
   await expect(nameInput(page)).not.toHaveValue("");
-  const hierarchyMap = [];
-  for (const h of [1, 2, 3, 4]) if (await roleBox(page, h).locator("input").isChecked().catch(() => false)) hierarchyMap.push(h);
+  const isPublic = await publicRadio(page, true).locator("input").isChecked();
   return {
     id: Number(page.url().match(/(\d+)$/)[1]),
     name: await nameInput(page).inputValue(),
     url: await urlInput(page).inputValue(),
-    category: await categoryInput(page).inputValue(),
-    isPublic: !(await roleBox(page, 1).count()), // chỉ hiện ô Roles khi Public = False
-    hierarchyMap,
+    isPublic,
+    capabilities: isPublic ? [] : await readFormCaps(page),
   };
 }
 
-// Chọn Type trong form (theo nhãn, vd "Edit")
-async function pickType(page, label) {
-  await typeSelect(page).click();
+// Chọn Type của dòng capability i trong form (theo nhãn, vd "Edit")
+async function pickCapType(page, i, label) {
+  await capTypeSelect(page, i).click();
   await openOptions(page).filter({ hasText: exact(label) }).first().click();
   await expect(openOptions(page)).toHaveCount(0);
 }
 
-// Điền form hợp lệ. roles: mảng hierarchy (1..4), chỉ dùng khi isPublic = false
-async function fillForm(page, { name, url, type, category, isPublic, roles = [] }) {
+// Điền dòng capability i (dòng đã được thêm bằng "Add Capability"). type là giá trị IN HOA (EDIT...), hierarchyMap = mảng cấp (1..4)
+async function fillCapRow(page, i, { category, type, hierarchyMap }) {
+  await capCategoryInput(page, i).fill(category);
+  // Ô Category là ô gõ tự do có gợi ý: click sang ô Name để đóng danh sách gợi ý (giá trị gõ vẫn được giữ)
+  await nameInput(page).click();
+  await expect(openOptions(page)).toHaveCount(0);
+  await pickCapType(page, i, typeLabel(type));
+  for (const h of hierarchyMap) await capRoleBox(page, i, h).click();
+}
+
+// Điền form hợp lệ. capabilities chỉ dùng khi isPublic = false: [{ category, type, hierarchyMap }]
+async function fillForm(page, { name, url, isPublic, capabilities = [] }) {
   await nameInput(page).fill(name);
   await urlInput(page).fill(url);
-  await pickType(page, typeLabel(type));
-  await categoryInput(page).fill(category);
   await publicRadio(page, isPublic).click();
-  if (!isPublic) for (const h of roles) await roleBox(page, h).click();
+  if (isPublic) return;
+  for (const [i, c] of capabilities.entries()) {
+    await addCapBtn(page).click();
+    await expect(capRows(page)).toHaveCount(i + 1);
+    await fillCapRow(page, i, c);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -334,12 +425,12 @@ test.describe("Administration > Permissions", () => {
   let allowedWrites; // request ghi được phép (chỉ các test dùng response giả; request KHÔNG tới server thật)
 
   test.beforeEach(async ({ page }) => {
-    // Bộ lọc, số dòng/trang được app lưu ở localStorage: xoá 1 lần đầu mỗi test để luôn bắt đầu từ mặc định
+    // Bộ lọc, số dòng/trang, sort được app lưu ở localStorage: xoá 1 lần đầu mỗi test để luôn bắt đầu từ mặc định
     // (dùng sessionStorage làm cờ để test "ghi nhớ sau reload" vẫn hoạt động)
     await page.addInitScript(() => {
       if (sessionStorage.getItem("__admin_permission_spec_cleared")) return;
       for (const k of Object.keys(localStorage)) {
-        if (/admin_permission_(filter|page_size)$/.test(k)) localStorage.removeItem(k);
+        if (/admin_permission_(filter|page_size)$|sorter__admin_permission$/.test(k)) localStorage.removeItem(k);
       }
       sessionStorage.setItem("__admin_permission_spec_cleared", "1");
     });
@@ -358,6 +449,19 @@ test.describe("Administration > Permissions", () => {
     test.afterEach(async () => {
       expect(writes, "Request ghi dữ liệu bắt được phải đúng danh sách được phép").toEqual(allowedWrites);
     });
+
+    // Lấy dữ liệu mẫu từ response list (trang đầu)
+    const firstList = async (page) => {
+      const { json } = await search(page);
+      test.skip(json.data.list.length === 0, "Không có dữ liệu");
+      return json.data.list;
+    };
+    // Quyền có ít nhất 1 capability (Public = False)
+    const withCaps = async (page) => {
+      const x = (await firstList(page)).find((r) => r.capabilities.length > 0);
+      test.skip(!x, "Trang đầu không có quyền nào có capability");
+      return x;
+    };
 
     // ===== 1. Hiển thị màn hình =====
     test.describe("Hiển thị mặc định", () => {
@@ -396,7 +500,7 @@ test.describe("Administration > Permissions", () => {
         await expect(page.locator('.ant-table input[type="checkbox"]')).toHaveCount(0);
       });
 
-      test(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự`, async ({ page }) => {
+      test(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự (không còn cột Type / Category / Roles riêng)`, async ({ page }) => {
         expect(await headers(page)).toEqual(COLUMNS);
       });
 
@@ -428,10 +532,8 @@ test.describe("Administration > Permissions", () => {
 
     // ===== 2. Dữ liệu bảng =====
     test.describe("Dữ liệu bảng", () => {
-      test("Mỗi dòng khớp response API (ID, Name, URL, Type, Public, Category, Roles)", async ({ page }) => {
-        const { json } = await search(page);
-        const list = json.data.list;
-        test.skip(list.length === 0, "Không có dữ liệu");
+      test("Mỗi dòng khớp response API (ID, Name, URL, Public, số capability ở cột Capabilities)", async ({ page }) => {
+        const list = await firstList(page);
         await expect(rows(page)).toHaveCount(list.length);
         const matrix = await tableMatrix(page);
         for (const [i, x] of list.entries()) {
@@ -440,10 +542,8 @@ test.describe("Administration > Permissions", () => {
           expect(c[COL.id], at).toBe(String(x.id));
           expect(c[COL.name], at).toBe(norm(x.name));
           expect(c[COL.url], at).toBe(norm(x.url));
-          expect(c[COL.type], at).toBe(x.type);
           expect(c[COL.public], at).toBe(x.isPublic ? "True" : "False");
-          expect(c[COL.category], at).toBe(norm(x.category));
-          expect(matrix[i].tags[COL.roles], at).toEqual(rolesOf(x));
+          expect(c[COL.capabilities], at).toBe(itemsText(x.capabilities.length));
         }
       });
 
@@ -455,37 +555,49 @@ test.describe("Administration > Permissions", () => {
         expect(new Set(ids).size).toBe(ids.length);
       });
 
-      test("Mỗi quyền có Name, URL, Category không để trống và Type thuộc 9 loại hợp lệ", async ({ page }) => {
-        const { json } = await search(page);
-        test.skip(json.data.list.length === 0, "Không có dữ liệu");
-        for (const x of json.data.list) {
+      test("Mỗi quyền có Name, URL không để trống; mỗi capability có Category, Type hợp lệ và >= 1 cấp (hierarchyMap 1..4)", async ({ page }) => {
+        const list = await firstList(page);
+        for (const x of list) {
           expect(x.name, `name của quyền ${x.id}`).toBeTruthy();
           expect(x.url, `url của quyền ${x.id}`).toBeTruthy();
-          expect(x.category, `category của quyền ${x.id}`).toBeTruthy();
-          expect(TYPE_FILTER_OPTIONS, `type của quyền ${x.id}`).toContain(x.type);
           expect(typeof x.isPublic, `isPublic của quyền ${x.id}`).toBe("boolean");
+          expect(Array.isArray(x.capabilities), `capabilities của quyền ${x.id}`).toBe(true);
+          for (const c of x.capabilities) {
+            const at = `capability ${c.category}/${c.type} của quyền ${x.id}`;
+            expect(c.category, at).toBeTruthy();
+            expect(TYPE_FILTER_OPTIONS, at).toContain(c.type);
+            expect(c.hierarchyMap.length, `${at}: phải có ít nhất 1 cấp`).toBeGreaterThan(0);
+            for (const h of c.hierarchyMap) expect(Object.keys(HIERARCHY), `hierarchyMap của ${at}`).toContain(String(h));
+          }
         }
       });
 
       test("Cột Public là tag True (xanh) / False (đỏ) đúng theo isPublic", async ({ page }) => {
-        const { json } = await search(page);
-        test.skip(json.data.list.length === 0, "Không có dữ liệu");
+        const list = await firstList(page);
         const matrix = await tableMatrix(page);
-        for (const [i, x] of json.data.list.entries()) {
+        for (const [i, x] of list.entries()) {
           expect(matrix[i].publicClass, `quyền ${x.id}`).toContain(x.isPublic ? "tag-success" : "tag-error");
         }
       });
 
-      test("Quyền Public = True không có Roles; quyền Public = False có ít nhất 1 cấp (xét 200 quyền đầu)", async ({ page }) => {
-        await pageSizeSelect(page).click();
-        const { json } = await reloadFull(page, () => openOptions(page).filter({ hasText: "200 / page" }).click());
+      test("Quyền Public = True không có capability; quyền Public = False có ít nhất 1 capability (xét 200 quyền đầu)", async ({ page }) => {
+        const { json } = await loadAll(page);
         test.skip(json.data.list.length === 0, "Không có dữ liệu");
         const matrix = await tableMatrix(page);
         expect(matrix).toHaveLength(json.data.list.length);
         for (const [i, x] of json.data.list.entries()) {
-          if (x.isPublic) expect(matrix[i].tags[COL.roles], `quyền public ${x.id}`).toEqual([]);
-          else expect(matrix[i].tags[COL.roles].length, `quyền ${x.id} (không public) phải có Roles`).toBeGreaterThan(0);
-          for (const h of x.hierarchyMap ?? []) expect(Object.keys(HIERARCHY), `hierarchyMap của quyền ${x.id}`).toContain(String(h));
+          if (x.isPublic) expect(x.capabilities, `quyền public ${x.id}`).toEqual([]);
+          else expect(x.capabilities.length, `quyền ${x.id} (không public) phải có capability`).toBeGreaterThan(0);
+          expect(matrix[i].cells[COL.capabilities], `quyền ${x.id}`).toBe(itemsText(x.capabilities.length));
+        }
+      });
+
+      test("Nút 'N Items': N = 0 thì bị khoá, N >= 1 bấm được (xét 200 quyền đầu)", async ({ page }) => {
+        const { json } = await loadAll(page);
+        test.skip(json.data.list.length === 0, "Không có dữ liệu");
+        const matrix = await tableMatrix(page);
+        for (const [i, x] of json.data.list.entries()) {
+          expect(matrix[i].capDisabled, `quyền ${x.id} (${x.capabilities.length} capability)`).toBe(x.capabilities.length === 0);
         }
       });
 
@@ -493,24 +605,90 @@ test.describe("Administration > Permissions", () => {
         const n = await rows(page).count();
         test.skip(n === 0, "Không có dữ liệu");
         for (let i = 0; i < n; i++) {
-          await expect(rowAt(page, i).locator(".column-actions svg")).toHaveCount(1);
+          await expect(rowAt(page, i).locator(".column-actions svg"), `dòng ${i + 1}`).toHaveCount(1);
         }
         await actionIcon(rowAt(page, 0)).hover();
         await expect(tooltip(page, "Update")).toBeVisible();
       });
     });
 
-    // ===== 3. Search / Filter =====
-    test.describe("Search / Filter", () => {
-      // Lấy 1 quyền có sẵn làm mẫu (dòng đầu danh sách)
-      const sample = async (page) => {
-        const { json } = await search(page);
-        test.skip(json.data.list.length === 0, "Không có dữ liệu");
-        return json.data.list[0];
+    // ===== 3. Hộp thoại Capabilities =====
+    test.describe("Hộp thoại Capabilities (nút 'N Items')", () => {
+      // Dòng đầu có capability ở trang hiện tại -> { i, x }
+      const pickWithCaps = async (page) => {
+        const list = await firstList(page);
+        const i = list.findIndex((r) => r.capabilities.length > 0);
+        test.skip(i < 0, "Trang đầu không có quyền nào có capability");
+        return { i, x: list[i] };
       };
 
+      test("Bấm 'N Items' mở hộp thoại 'Capabilities - <tên quyền> (N Items)' với bảng #, Category, Type, Roles", async ({ page }) => {
+        const { i, x } = await pickWithCaps(page);
+        await openCaps(page, i);
+        await expect
+          .poll(async () => norm(await capDialog(page).locator(".ant-modal-title").innerText()))
+          .toBe(`Capabilities - ${norm(x.name)} (${x.capabilities.length} Items)`);
+        await expect(capDialog(page).locator("thead th")).toHaveText(["#", "Category", "Type", "Roles"]);
+        await closeCaps(page);
+      });
+
+      test("Nội dung hộp thoại khớp capability trong response (Category, Type dạng 'Edit', Roles theo cấp)", async ({ page }) => {
+        const { i, x } = await pickWithCaps(page);
+        await openCaps(page, i);
+        await expect(capDialog(page).locator("tbody tr.ant-table-row")).toHaveCount(x.capabilities.length);
+        // Thứ tự dòng do app tự sắp (không nhất thiết trùng thứ tự response) -> so sánh không phụ thuộc thứ tự
+        expect(await actualDialogKeys(page)).toEqual(expectedDialogKeys(x.capabilities));
+        const dialogRows = await capDialogRows(page);
+        expect(dialogRows.map((r) => r.no)).toEqual(x.capabilities.map((_, n) => String(n + 1)));
+        await closeCaps(page);
+      });
+
+      test("Quyền có từ 2 capability trở lên: hộp thoại hiển thị đủ từng capability (xét 200 quyền đầu)", async ({ page }) => {
+        const { json } = await loadAll(page);
+        const i = json.data.list.findIndex((r) => r.capabilities.length >= 2);
+        test.skip(i < 0, "Không có quyền nào có từ 2 capability trở lên");
+        const x = json.data.list[i];
+        await openCaps(page, i);
+        await expect(capDialog(page).locator("tbody tr.ant-table-row")).toHaveCount(x.capabilities.length);
+        expect(await actualDialogKeys(page)).toEqual(expectedDialogKeys(x.capabilities));
+        await expect(capDialog(page).getByText(`1-${x.capabilities.length} of ${x.capabilities.length} items`)).toBeVisible();
+        await closeCaps(page);
+      });
+
+      test("Phân trang trong hộp thoại: 'Showing 1-N of N items', mặc định 20 / page (10 / 20 / 50 / 100), Previous / Next bị khoá", async ({ page }) => {
+        const { i, x } = await pickWithCaps(page);
+        const n = x.capabilities.length;
+        await openCaps(page, i);
+        await expect(capDialog(page).getByText(`1-${n} of ${n} items`)).toBeVisible();
+        await expect(capDialog(page).locator(".ant-pagination-options .ant-select")).toContainText("20 / page");
+        await expect(capDialog(page).locator(".ant-pagination-prev")).toHaveClass(/ant-pagination-disabled/);
+        await expect(capDialog(page).locator(".ant-pagination-next")).toHaveClass(/ant-pagination-disabled/);
+        await capDialog(page).locator(".ant-pagination-options .ant-select").click();
+        await expect(openOptions(page)).toHaveText(["10 / page", "20 / page", "50 / page", "100 / page"]);
+        // Chọn 1 option để đóng dropdown (không dùng Esc vì Esc có thể đóng luôn hộp thoại); dữ liệu hiển thị không đổi
+        await openOptions(page).filter({ hasText: "10 / page" }).click();
+        await expect(capDialog(page).locator(".ant-pagination-options .ant-select")).toContainText("10 / page");
+        await expect(capDialog(page).locator("tbody tr.ant-table-row")).toHaveCount(n);
+        await closeCaps(page);
+      });
+
+      test("Đóng hộp thoại bằng nút X (Close) hoặc Esc; không gửi request ghi, không đổi bảng", async ({ page }) => {
+        const { i } = await pickWithCaps(page);
+        const before = await columnValues(page, "ID");
+        await openCaps(page, i);
+        await closeCaps(page);
+        await openCaps(page, i);
+        await capDialog(page).locator(".ant-modal-title").click(); // Esc chỉ đóng modal khi modal đang có focus
+        await page.keyboard.press("Escape");
+        await expect(capDialog(page)).toHaveCount(0);
+        expect(await columnValues(page, "ID")).toEqual(before);
+      });
+    });
+
+    // ===== 4. Search / Filter =====
+    test.describe("Search / Filter", () => {
       test("Gõ Name: gửi filters.name và mọi dòng có Name chứa chuỗi đó", async ({ page }) => {
-        const x = await sample(page);
+        const x = (await firstList(page))[0];
         const term = x.name.slice(0, 5);
         await typeFilter(page, "name", term);
         const { body, json } = await search(page);
@@ -521,7 +699,7 @@ test.describe("Administration > Permissions", () => {
       });
 
       test("Name khớp 1 phần (giữa chuỗi) và không phân biệt hoa thường", async ({ page }) => {
-        const x = await sample(page);
+        const x = (await firstList(page))[0];
         test.skip(x.name.length < 8, "Name quá ngắn");
         const term = x.name.slice(3, 8).toLowerCase();
         await typeFilter(page, "name", term);
@@ -531,8 +709,17 @@ test.describe("Administration > Permissions", () => {
         for (const r of json.data.list) expect(r.name.toLowerCase(), `quyền ${r.id}`).toContain(term);
       });
 
+      test("Name có khoảng trắng đầu / cuối: app cắt bỏ trước khi gửi (filters.name không còn khoảng trắng)", async ({ page }) => {
+        const x = (await firstList(page))[0];
+        const term = x.name.slice(0, 5);
+        await typeFilter(page, "name", `  ${term}  `);
+        const { body, json } = await search(page);
+        expect(body.filters).toEqual({ name: term, sasEntityId: [1] });
+        expect(json.data.list.map((r) => r.id)).toContain(x.id);
+      });
+
       test("Gõ URL: gửi filters.url và mọi dòng có URL chứa chuỗi đó", async ({ page }) => {
-        const x = await sample(page);
+        const x = (await firstList(page))[0];
         const term = x.url.slice(0, 10);
         await typeFilter(page, "url", term);
         const { body, json } = await search(page);
@@ -541,17 +728,19 @@ test.describe("Administration > Permissions", () => {
         for (const r of json.data.list) expect(r.url.toLowerCase(), `quyền ${r.id}`).toContain(term.toLowerCase());
       });
 
-      test("Gõ Category: gửi filters.category và mọi dòng có Category chứa chuỗi đó (không phân biệt hoa thường)", async ({ page }) => {
-        const x = await sample(page);
-        const term = x.category.slice(0, 6).toLowerCase();
+      test("Gõ Category: gửi filters.category (không phân biệt hoa thường) và mọi quyền có ít nhất 1 capability thuộc category chứa chuỗi đó", async ({ page }) => {
+        const x = await withCaps(page);
+        const term = x.capabilities[0].category.slice(0, 6).toLowerCase();
         await typeFilter(page, "category", term);
         const { body, json } = await search(page);
         expect(body.filters).toEqual({ category: term, sasEntityId: [1] });
         expect(json.data.list.map((r) => r.id)).toContain(x.id);
-        for (const r of json.data.list) expect(r.category.toLowerCase(), `quyền ${r.id}`).toContain(term);
+        for (const r of json.data.list) {
+          expect(hasCap(r, (c) => c.category.toLowerCase().includes(term)), `quyền ${r.id}: không có capability nào thuộc category chứa "${term}"`).toBe(true);
+        }
       });
 
-      test("Dropdown Type có đủ 9 loại, xếp theo thứ tự chữ cái", async ({ page }) => {
+      test("Dropdown Type có đủ 8 loại, xếp theo thứ tự chữ cái (không còn BYPASS)", async ({ page }) => {
         await openDropdown(page, "types");
         await expect(openOptions(page)).toHaveText(TYPE_FILTER_OPTIONS);
         await breadcrumb(page).click();
@@ -565,16 +754,16 @@ test.describe("Administration > Permissions", () => {
         await expect(openOptions(page)).toHaveCount(0);
       });
 
-      test("Chọn Type = CREATE: gửi filters.types = ['CREATE'] và mọi dòng có Type CREATE", async ({ page }) => {
+      test("Chọn Type = CREATE: gửi filters.types = ['CREATE'] và mọi quyền có ít nhất 1 capability loại CREATE", async ({ page }) => {
         await selectOption(page, "types", "CREATE");
         const { body, json } = await search(page);
         expect(body.filters).toEqual({ types: ["CREATE"], sasEntityId: [1] });
         expect(json.data.totalCount).toBeGreaterThan(0);
-        for (const r of json.data.list) expect(r.type, `quyền ${r.id}`).toBe("CREATE");
-        expect(await columnValues(page, "Type")).toEqual(json.data.list.map(() => "CREATE"));
+        for (const r of json.data.list) expect(hasCap(r, (c) => c.type === "CREATE"), `quyền ${r.id}`).toBe(true);
+        expect(await columnValues(page, "Capabilities")).toEqual(json.data.list.map((r) => itemsText(r.capabilities.length)));
       });
 
-      test("Chọn nhiều Type (CREATE + EDIT): gửi cả 2 giá trị, kết quả chỉ gồm 2 loại này và nhiều hơn khi chỉ chọn 1", async ({ page }) => {
+      test("Chọn nhiều Type (CREATE + EDIT): gửi cả 2 giá trị, mỗi quyền có capability CREATE hoặc EDIT và nhiều hơn khi chỉ chọn 1", async ({ page }) => {
         await selectOption(page, "types", "CREATE");
         const one = await search(page);
         await selectOption(page, "types", "EDIT");
@@ -582,25 +771,31 @@ test.describe("Administration > Permissions", () => {
         expect(body.filters).toEqual({ types: ["CREATE", "EDIT"], sasEntityId: [1] });
         expect(await selectedTitles(page, "types")).toEqual(["CREATE", "EDIT"]);
         expect(json.data.totalCount).toBeGreaterThan(one.json.data.totalCount);
-        for (const r of json.data.list) expect(["CREATE", "EDIT"], `quyền ${r.id}`).toContain(r.type);
+        for (const r of json.data.list) expect(hasCap(r, (c) => ["CREATE", "EDIT"].includes(c.type)), `quyền ${r.id}`).toBe(true);
       });
 
-      test("Chọn Public = True: gửi filters.public = true (boolean), mọi dòng là True và không có Roles", async ({ page }) => {
+      test("Chọn Public = True: gửi filters.public = true (boolean), mọi dòng là True và có 0 Items", async ({ page }) => {
         await selectOption(page, "public", "True");
         const { body, json } = await search(page);
         expect(body.filters).toEqual({ public: true, sasEntityId: [1] });
         expect(json.data.totalCount).toBeGreaterThan(0);
-        for (const r of json.data.list) expect(r.isPublic, `quyền ${r.id}`).toBe(true);
+        for (const r of json.data.list) {
+          expect(r.isPublic, `quyền ${r.id}`).toBe(true);
+          expect(r.capabilities, `quyền ${r.id}`).toEqual([]);
+        }
         expect(await columnValues(page, "Public")).toEqual(json.data.list.map(() => "True"));
-        expect(await columnValues(page, "Roles")).toEqual(json.data.list.map(() => ""));
+        expect(await columnValues(page, "Capabilities")).toEqual(json.data.list.map(() => itemsText(0)));
       });
 
-      test("Chọn Public = False: gửi filters.public = false (boolean) và mọi dòng là False", async ({ page }) => {
+      test("Chọn Public = False: gửi filters.public = false (boolean), mọi dòng là False và có >= 1 capability", async ({ page }) => {
         await selectOption(page, "public", "False");
         const { body, json } = await search(page);
         expect(body.filters).toEqual({ public: false, sasEntityId: [1] });
         expect(json.data.totalCount).toBeGreaterThan(0);
-        for (const r of json.data.list) expect(r.isPublic, `quyền ${r.id}`).toBe(false);
+        for (const r of json.data.list) {
+          expect(r.isPublic, `quyền ${r.id}`).toBe(false);
+          expect(r.capabilities.length, `quyền ${r.id}`).toBeGreaterThan(0);
+        }
         expect(await columnValues(page, "Public")).toEqual(json.data.list.map(() => "False"));
       });
 
@@ -625,33 +820,34 @@ test.describe("Administration > Permissions", () => {
       });
 
       test("Kết hợp Name + Type + Public (AND): request mang đủ 3 filter, mọi dòng thoả cả 3", async ({ page }) => {
-        const { json: base } = await search(page);
-        const x = base.data.list.find((r) => !r.isPublic);
-        test.skip(!x, "Trang đầu không có quyền Public = False");
+        const x = await withCaps(page);
+        const type = x.capabilities[0].type;
         const term = x.name.slice(0, 4);
         await typeFilter(page, "name", term);
-        await selectOption(page, "types", x.type);
+        await selectOption(page, "types", type);
         await selectOption(page, "public", "False");
         const { body, json } = await search(page);
-        expect(body.filters).toEqual({ name: term, types: [x.type], public: false, sasEntityId: [1] });
+        expect(body.filters).toEqual({ name: term, types: [type], public: false, sasEntityId: [1] });
         expect(json.data.list.map((r) => r.id)).toContain(x.id);
         for (const r of json.data.list) {
           expect(r.name.toLowerCase(), `quyền ${r.id}`).toContain(term.toLowerCase());
-          expect(r.type, `quyền ${r.id}`).toBe(x.type);
+          expect(hasCap(r, (c) => c.type === type), `quyền ${r.id}`).toBe(true);
           expect(r.isPublic, `quyền ${r.id}`).toBe(false);
         }
       });
 
       test("Kết hợp URL + Category (AND): kết quả là giao của 2 filter", async ({ page }) => {
-        const x = await sample(page);
-        await typeFilter(page, "url", x.url.slice(0, 8));
-        await typeFilter(page, "category", x.category.slice(0, 5));
+        const x = await withCaps(page);
+        const urlTerm = x.url.slice(0, 8);
+        const catTerm = x.capabilities[0].category.slice(0, 5);
+        await typeFilter(page, "url", urlTerm);
+        await typeFilter(page, "category", catTerm);
         const { body, json } = await search(page);
-        expect(body.filters).toEqual({ url: x.url.slice(0, 8), category: x.category.slice(0, 5), sasEntityId: [1] });
+        expect(body.filters).toEqual({ url: urlTerm, category: catTerm, sasEntityId: [1] });
         expect(json.data.list.map((r) => r.id)).toContain(x.id);
         for (const r of json.data.list) {
-          expect(r.url.toLowerCase(), `quyền ${r.id}`).toContain(x.url.slice(0, 8).toLowerCase());
-          expect(r.category.toLowerCase(), `quyền ${r.id}`).toContain(x.category.slice(0, 5).toLowerCase());
+          expect(r.url.toLowerCase(), `quyền ${r.id}`).toContain(urlTerm.toLowerCase());
+          expect(hasCap(r, (c) => c.category.toLowerCase().includes(catTerm.toLowerCase())), `quyền ${r.id}`).toBe(true);
         }
       });
 
@@ -673,16 +869,14 @@ test.describe("Administration > Permissions", () => {
       });
     });
 
-    // ===== 4. Reset =====
+    // ===== 5. Reset =====
     test.describe("Reset", () => {
       test("Reset xoá mọi filter đã nhập / chọn và gửi lại request mặc định", async ({ page }) => {
-        const { json } = await search(page);
-        test.skip(json.data.list.length === 0, "Không có dữ liệu");
-        const x = json.data.list[0];
+        const x = await withCaps(page);
         await typeFilter(page, "name", x.name.slice(0, 4));
         await typeFilter(page, "url", x.url.slice(0, 6));
-        await typeFilter(page, "category", x.category.slice(0, 4));
-        await selectOption(page, "types", x.type);
+        await typeFilter(page, "category", x.capabilities[0].category.slice(0, 4));
+        await selectOption(page, "types", x.capabilities[0].type);
         await selectOption(page, "public", x.isPublic ? "True" : "False");
         await search(page);
 
@@ -690,8 +884,9 @@ test.describe("Administration > Permissions", () => {
         expect(bodies.at(-1), `các request list sau Reset: ${JSON.stringify(bodies)}`).toEqual(DEFAULT_BODY);
         for (const id of ["name", "url", "category"]) await expect(filterEl(page, id).locator("input")).toHaveValue("");
         await expect(page.locator(".NextGen-filter-element .ant-select-selection-item")).toHaveCount(0);
-        await expect(summary(page)).toHaveText(new RegExp(`of ${json.data.totalCount} records$`));
-        await expect(rows(page)).toHaveCount(Math.min(10, json.data.totalCount));
+        const total = (await search(page)).json.data.totalCount; // tổng khi không lọc
+        await expect(summary(page)).toHaveText(new RegExp(`of ${total} records$`));
+        await expect(rows(page)).toHaveCount(Math.min(10, total));
       });
 
       test("Reset đưa sort về mặc định (id giảm dần) và gửi lại request mặc định", async ({ page }) => {
@@ -715,7 +910,7 @@ test.describe("Administration > Permissions", () => {
       });
     });
 
-    // ===== 5. Phân trang =====
+    // ===== 6. Phân trang =====
     test.describe("Phân trang", () => {
       test("Ít bản ghi (1 trang): chỉ có trang 1, Previous / Next đều bị khoá", async ({ page }) => {
         const total = await totalOf(page);
@@ -803,7 +998,7 @@ test.describe("Administration > Permissions", () => {
       });
     });
 
-    // ===== 6. Sắp xếp =====
+    // ===== 7. Sắp xếp =====
     test.describe("Sắp xếp", () => {
       // Cột ID là sort mặc định (id desc): click 1 = bỏ sort (KHÔNG gọi API), click 2 = asc, click 3 = desc
       test('Sort cột "ID": click 1 không gọi API, click 2 = asc, click 3 = desc', async ({ page }) => {
@@ -868,7 +1063,7 @@ test.describe("Administration > Permissions", () => {
         expect(body).toMatchObject({ sortBy: "url", sortDirection: "asc", filters: { types: ["EDIT"] } });
       });
 
-      test("5 cột ID, Name, URL, Type, Category sort được; Public, Roles, Action không sort", async ({ page }) => {
+      test("3 cột ID, Name, URL sort được; Public, Capabilities, Action không sort", async ({ page }) => {
         for (const c of COLUMNS) {
           if (c in SORTABLE) await expect(th(page, c), c).toHaveClass(/ant-table-column-has-sorters/);
           else await expect(th(page, c), c).not.toHaveClass(/ant-table-column-has-sorters/);
@@ -876,136 +1071,185 @@ test.describe("Administration > Permissions", () => {
       });
     });
 
-    // ===== 7. Màn hình Update (không ghi dữ liệu thật) =====
+    // ===== 8. Màn hình Update (không ghi dữ liệu thật) =====
     test.describe("Form Update (không ghi dữ liệu thật)", () => {
-      // 1 quyền Public = False và 1 quyền Public = True ở trang đầu (chỉ để đọc form / gửi request GIẢ)
+      // 1 quyền Public = False (có capability) hoặc 1 quyền Public = True ở trang đầu (chỉ để đọc form / gửi request GIẢ)
       const pick = async (page, isPublic) => {
         const { json } = await search(page);
-        const i = json.data.list.findIndex((r) => r.isPublic === isPublic);
+        const i = json.data.list.findIndex((r) => r.isPublic === isPublic && (isPublic || r.capabilities.length > 0));
         test.skip(i < 0, `Trang đầu không có quyền Public = ${isPublic ? "True" : "False"}`);
+        return { i, x: json.data.list[i] };
+      };
+      // 1 quyền có từ 2 capability trở lên trong 200 quyền đầu (đổi sang 200 dòng / trang)
+      const pickMulti = async (page) => {
+        const { json } = await loadAll(page);
+        const i = json.data.list.findIndex((r) => r.capabilities.length >= 2);
+        test.skip(i < 0, "Không có quyền nào có từ 2 capability trở lên");
         return { i, x: json.data.list[i] };
       };
 
       test("Icon Update của dòng đầu mở /admin/permission/update/{id}, gọi permission/view {id} và điền đúng form", async ({ page }) => {
-        const { json } = await search(page);
-        test.skip(json.data.list.length === 0, "Không có dữ liệu");
-        const x = json.data.list[0];
+        const list = await firstList(page);
+        const x = list[0];
         const viewReq = page.waitForRequest(isView);
         const data = await openUpdate(page, 0);
         expect(bodyOf(await viewReq)).toEqual({ id: x.id });
         await expect(page).toHaveURL(new RegExp(`/admin/permission/update/${x.id}$`));
-        expect(data).toMatchObject({ id: x.id, name: x.name, url: x.url, type: x.type, category: x.category, isPublic: x.isPublic });
+        expect(data).toMatchObject({ id: x.id, name: x.name, url: x.url, isPublic: x.isPublic });
+        expect(capKeys(data.capabilities)).toEqual(capKeys(x.capabilities));
         await expect(breadcrumb(page)).toHaveText(/Permissions\s*>\s*Update Permissions/);
         await expect(nameInput(page)).toHaveValue(x.name);
         await expect(urlInput(page)).toHaveValue(x.url);
-        await expect(categoryInput(page)).toHaveValue(x.category);
-        await expect(typeSelect(page)).toContainText(typeLabel(x.type));
         await expect(publicRadio(page, x.isPublic).locator("input")).toBeChecked();
         await expect(publicRadio(page, !x.isPublic).locator("input")).not.toBeChecked();
+        await expect(saveBtn(page)).toBeVisible();
+        await expect(cancelBtn(page)).toBeVisible();
       });
 
-      test("Quyền Public = False: hiện ô Roles và tick đúng các cấp theo hierarchyMap", async ({ page }) => {
+      test("Quyền Public = False: hiện bảng Capabilities đúng số dòng, mỗi dòng đúng Category / Type / Roles và có nút Add Capability", async ({ page }) => {
         const { i, x } = await pick(page, false);
         await openUpdate(page, i);
-        for (const h of [1, 2, 3, 4]) {
-          const box = roleBox(page, h).locator("input");
-          if ((x.hierarchyMap ?? []).includes(h)) await expect(box, HIERARCHY[h]).toBeChecked();
-          else await expect(box, HIERARCHY[h]).not.toBeChecked();
-        }
-        await expect(rolesItem(page)).toContainText("Roles");
-        for (const label of Object.values(HIERARCHY)) await expect(rolesItem(page), label).toContainText(label);
+        await expect(formLabels(page)).toHaveText(["Permission Name", "API Url", "Public", "Capabilities"]);
+        await expect(capTable(page).locator("thead th")).toHaveText(["Category Permission", "Type", "Roles", "Delete"]);
+        await expect(capRows(page)).toHaveCount(x.capabilities.length);
+        await expect.poll(async () => capKeys(await readFormCaps(page))).toEqual(capKeys(x.capabilities));
+        await expect(addCapBtn(page)).toBeVisible();
+        await expect(capDelete(page, 0)).toBeVisible();
       });
 
-      test("Quyền Public = True: không hiện ô Roles; chọn False thì hiện Roles với 4 checkbox chưa tick", async ({ page }) => {
+      test("Quyền Public = True: không hiện bảng Capabilities; chọn False thì hiện bảng (chưa có dòng) + nút Add Capability; chọn lại True thì ẩn", async ({ page }) => {
         const { i } = await pick(page, true);
         await openUpdate(page, i);
-        await expect(page.locator("input[type=checkbox]")).toHaveCount(0);
+        await expect(capTable(page)).toHaveCount(0);
+        await expect(addCapBtn(page)).toHaveCount(0);
         await publicRadio(page, false).click();
-        await expect(page.locator("input[type=checkbox]")).toHaveCount(4);
-        await expect(roleChecked(page)).toHaveCount(0);
+        await expect(capTable(page)).toHaveCount(1);
+        await expect(capRows(page)).toHaveCount(0);
+        await expect(addCapBtn(page)).toBeVisible();
         await publicRadio(page, true).click();
-        await expect(page.locator("input[type=checkbox]")).toHaveCount(0);
+        await expect(capTable(page)).toHaveCount(0);
+        await expect(addCapBtn(page)).toHaveCount(0);
       });
 
-      test("Dropdown Type trong form có 9 loại (View, Create, Edit, Delete, Export, Bypass, Execute, Import, List)", async ({ page }) => {
-        await search(page);
-        await openUpdate(page, 0);
-        await typeSelect(page).click();
+      test("Dropdown Type của dòng capability có 8 loại (List, View, Create, Edit, Delete, Execute, Export, Import)", async ({ page }) => {
+        const { i } = await pick(page, false);
+        await openUpdate(page, i);
+        await capTypeSelect(page, 0).click();
         await expect(openOptions(page)).toHaveText(TYPE_FORM_OPTIONS);
         await page.keyboard.press("Escape");
       });
 
-      test("Xoá trống Name / URL / Category rồi Save: báo 3 lỗi bắt buộc và KHÔNG gửi request update", async ({ page }) => {
+      test("Xoá trống Name / URL rồi Save: báo 2 lỗi bắt buộc và KHÔNG gửi request update", async ({ page }) => {
         await search(page);
         await openUpdate(page, 0);
         await nameInput(page).fill("");
         await urlInput(page).fill("");
-        await categoryInput(page).fill("");
         await saveBtn(page).click();
-        await expect(formErrors(page)).toHaveText([MSG.name, MSG.url, MSG.category]);
+        await expect(formErrors(page)).toHaveText([MSG.name, MSG.url]);
         await expect(page).toHaveURL(/\/admin\/permission\/update\/\d+$/);
       });
 
-      test("Quyền Public = False bỏ tick hết Roles rồi Save: báo lỗi ở ô Roles và KHÔNG gửi request update", async ({ page }) => {
+      test("Quyền Public = False xoá hết dòng capability rồi Save: báo 'At least one capability is required' và KHÔNG gửi request update", async ({ page }) => {
         const { i, x } = await pick(page, false);
-        test.skip(!(x.hierarchyMap ?? []).length, "Quyền không có cấp nào");
         await openUpdate(page, i);
-        for (const h of x.hierarchyMap) await roleBox(page, h).click();
-        await expect(roleChecked(page)).toHaveCount(0);
+        for (let n = x.capabilities.length - 1; n >= 0; n--) await capDelete(page, n).click();
+        await expect(capRows(page)).toHaveCount(0);
+        await expect(capTable(page)).toContainText("No data");
         await saveBtn(page).click();
-        await expect(rolesItem(page).locator(".ant-form-item-explain-error")).toHaveText(MSG.status);
+        await expect(formErrors(page)).toHaveText([MSG.noCaps]);
         await expect(page).toHaveURL(/\/admin\/permission\/update\/\d+$/);
       });
 
-      test("Save quyền Public = False (giữ nguyên): gửi permission/update đủ trường + id, toast Success, về danh sách (request GIẢ)", async ({ page }) => {
+      test("Add Capability ở form Update: thêm dòng trống; Save báo 3 lỗi của dòng (Category, Type, Roles) và KHÔNG gửi request update", async ({ page }) => {
+        const { i, x } = await pick(page, false);
+        await openUpdate(page, i);
+        await addCapBtn(page).click();
+        await expect(capRows(page)).toHaveCount(x.capabilities.length + 1);
+        await saveBtn(page).click();
+        await expect(formErrors(page)).toHaveText([MSG.category, MSG.type, MSG.roles]);
+        await expect(page).toHaveURL(/\/admin\/permission\/update\/\d+$/);
+      });
+
+      test("Save quyền Public = False (giữ nguyên): gửi permission/update đủ trường + id + capabilities, toast Success, về danh sách (request GIẢ)", async ({ page }) => {
         const { i, x } = await pick(page, false);
         await mockWrites(page, MOCK_OK);
         await openUpdate(page, i);
         const [req] = await Promise.all([page.waitForRequest(isUpdate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "permission/update", body }];
-        expect(body).toEqual({
-          id: x.id,
-          name: x.name,
-          url: x.url,
-          type: x.type,
-          category: x.category,
-          isPublic: false,
-          hierarchyMap: x.hierarchyMap,
-        });
+        expect(Object.keys(body).sort()).toEqual(["capabilities", "id", "isPublic", "name", "url"]);
+        expect(body).toMatchObject({ id: x.id, name: x.name, url: x.url, isPublic: false });
+        expect(capKeys(body.capabilities)).toEqual(capKeys(x.capabilities));
         await expect(toasts(page).filter({ hasText: "Success" })).toBeVisible();
         await expect(page).toHaveURL(/\/admin\/permission$/);
       });
 
-      test("Save quyền Public = True (giữ nguyên): isPublic = true và không kèm Roles (request GIẢ)", async ({ page }) => {
+      test("Save quyền Public = True (giữ nguyên): isPublic = true và capabilities rỗng (request GIẢ)", async ({ page }) => {
         const { i, x } = await pick(page, true);
         await mockWrites(page, MOCK_OK);
         await openUpdate(page, i);
         const [req] = await Promise.all([page.waitForRequest(isUpdate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "permission/update", body }];
-        expect(body).toMatchObject({ id: x.id, name: x.name, url: x.url, type: x.type, category: x.category, isPublic: true });
-        expect(body.hierarchyMap ?? [], "Quyền Public không được kèm Roles").toEqual([]);
+        expect(body).toEqual({ id: x.id, name: x.name, url: x.url, isPublic: true, capabilities: [] });
         await expect(page).toHaveURL(/\/admin\/permission$/);
       });
 
-      test("Đổi Name / URL / Category / Type + thêm 1 cấp Roles rồi Save: payload mang đúng giá trị mới (request GIẢ)", async ({ page }) => {
+      test("Đổi Name / URL rồi Save: payload mang giá trị mới, capabilities giữ nguyên (request GIẢ)", async ({ page }) => {
         const { i, x } = await pick(page, false);
-        const free = [1, 2, 3, 4].find((h) => !(x.hierarchyMap ?? []).includes(h));
-        test.skip(!free, "Quyền đã có đủ 4 cấp");
         await mockWrites(page, MOCK_OK);
         await openUpdate(page, i);
-        const type = x.type === "LIST" ? "VIEW" : "LIST";
         await nameInput(page).fill("QA_UI_FAKE_NAME");
         await urlInput(page).fill("/api/v1/qa-ui/fake");
-        await categoryInput(page).fill("QA_UI_FAKE_CATEGORY");
-        await pickType(page, typeLabel(type));
-        await roleBox(page, free).click();
         const [req] = await Promise.all([page.waitForRequest(isUpdate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "permission/update", body }];
-        expect(body).toMatchObject({ id: x.id, name: "QA_UI_FAKE_NAME", url: "/api/v1/qa-ui/fake", type, category: "QA_UI_FAKE_CATEGORY", isPublic: false });
-        expect([...body.hierarchyMap].sort(asc)).toEqual([...x.hierarchyMap, free].sort(asc));
+        expect(body).toMatchObject({ id: x.id, name: "QA_UI_FAKE_NAME", url: "/api/v1/qa-ui/fake", isPublic: false });
+        expect(capKeys(body.capabilities)).toEqual(capKeys(x.capabilities));
+      });
+
+      test("Thêm 1 capability mới (Category tự gõ + Type + Roles) rồi Save: payload có thêm đúng capability đó (request GIẢ)", async ({ page }) => {
+        const { i, x } = await pick(page, false);
+        await mockWrites(page, MOCK_OK);
+        await openUpdate(page, i);
+        const added = { category: "QA_UI_FAKE_CATEGORY", type: "EXECUTE", hierarchyMap: [1, 3] };
+        await addCapBtn(page).click();
+        await expect(capRows(page)).toHaveCount(x.capabilities.length + 1);
+        await fillCapRow(page, x.capabilities.length, added);
+        const [req] = await Promise.all([page.waitForRequest(isUpdate), saveBtn(page).click()]);
+        const body = bodyOf(req);
+        allowedWrites = [{ url: "permission/update", body }];
+        expect(body).toMatchObject({ id: x.id, isPublic: false });
+        expect(capKeys(body.capabilities)).toEqual(capKeys([...x.capabilities, added]));
+      });
+
+      test("Xoá 1 dòng capability (quyền có >= 2 capability) rồi Save: payload mất đúng capability đó (request GIẢ)", async ({ page }) => {
+        const { i, x } = await pickMulti(page);
+        await mockWrites(page, MOCK_OK);
+        await openUpdate(page, i);
+        // Chờ các ô Category / Type / Roles của mọi dòng được nạp xong rồi mới đọc dòng đầu
+        await expect.poll(async () => capKeys(await readFormCaps(page))).toEqual(capKeys(x.capabilities));
+        const removed = (await readFormCaps(page))[0];
+        await capDelete(page, 0).click();
+        await expect(capRows(page)).toHaveCount(x.capabilities.length - 1);
+        const [req] = await Promise.all([page.waitForRequest(isUpdate), saveBtn(page).click()]);
+        const body = bodyOf(req);
+        allowedWrites = [{ url: "permission/update", body }];
+        expect(body).toMatchObject({ id: x.id, isPublic: false });
+        expect(capKeys(body.capabilities)).toEqual(capKeys(x.capabilities.filter((c) => capKey(c) !== capKey(removed))));
+        expect(body.capabilities).toHaveLength(x.capabilities.length - 1);
+      });
+
+      test("Đổi Public từ False sang True rồi Save: isPublic = true và capabilities rỗng (request GIẢ)", async ({ page }) => {
+        const { i, x } = await pick(page, false);
+        await mockWrites(page, MOCK_OK);
+        await openUpdate(page, i);
+        await publicRadio(page, true).click();
+        await expect(capTable(page)).toHaveCount(0);
+        const [req] = await Promise.all([page.waitForRequest(isUpdate), saveBtn(page).click()]);
+        const body = bodyOf(req);
+        allowedWrites = [{ url: "permission/update", body }];
+        expect(body).toEqual({ id: x.id, name: x.name, url: x.url, isPublic: true, capabilities: [] });
       });
 
       test("Cancel ở form Update về danh sách, không gửi request ghi", async ({ page }) => {
@@ -1018,110 +1262,237 @@ test.describe("Administration > Permissions", () => {
       });
     });
 
-    // ===== 8. Form Add New (không ghi dữ liệu thật) =====
+    // ===== 9. Form Add New (không ghi dữ liệu thật) =====
     test.describe("Form Add New (không ghi dữ liệu thật)", () => {
-      test("Add New mở /admin/permission/create với tiêu đề 'Create Permissions' và đủ 5 ô (Public chưa chọn, chưa có Roles)", async ({ page }) => {
+      test("Add New mở /admin/permission/create với tiêu đề 'Create Permissions' và đủ 3 ô (Public chưa chọn, chưa có bảng Capabilities)", async ({ page }) => {
         await openCreate(page);
         await expect(breadcrumb(page)).toHaveText(/Permissions\s*>\s*Create Permissions/);
-        await expect(page.locator("label").filter({ hasText: /^(Permission Name|API Url|Type|Category|Public)$/ })).toHaveText([
-          "Permission Name",
-          "API Url",
-          "Type",
-          "Category",
-          "Public",
-        ]);
+        await expect(formLabels(page)).toHaveText(["Permission Name", "API Url", "Public"]);
         await expect(nameInput(page)).toHaveValue("");
         await expect(nameInput(page)).toHaveAttribute("placeholder", /Enter Name Permission/);
+        await expect(urlInput(page)).toHaveValue("");
         await expect(urlInput(page)).toHaveAttribute("placeholder", "Enter the API URL");
-        await expect(typeSelect(page)).toContainText("Enter Type Permission");
-        await expect(categoryInput(page)).toHaveAttribute("placeholder", "Enter Category Permission");
         await expect(page.locator("label.ant-radio-wrapper-checked")).toHaveCount(0);
-        await expect(page.locator("input[type=checkbox]")).toHaveCount(0);
+        await expect(capTable(page)).toHaveCount(0);
+        await expect(addCapBtn(page)).toHaveCount(0);
         await expect(saveBtn(page)).toBeVisible();
         await expect(cancelBtn(page)).toBeVisible();
       });
 
-      test("Save form trống: báo đủ 5 lỗi bắt buộc và KHÔNG gửi request create", async ({ page }) => {
+      test("Save form trống: báo 3 lỗi bắt buộc (Name, URL, Public) và KHÔNG gửi request create", async ({ page }) => {
         await openCreate(page);
         await saveBtn(page).click();
-        await expect(formErrors(page)).toHaveText([MSG.name, MSG.url, MSG.type, MSG.category, MSG.status]);
+        await expect(formErrors(page)).toHaveText([MSG.name, MSG.url, MSG.status]);
         await expect(page).toHaveURL(/\/admin\/permission\/create$/);
       });
 
-      test("Dropdown Type có 9 loại (View, Create, Edit, Delete, Export, Bypass, Execute, Import, List)", async ({ page }) => {
+      test("Name / URL chỉ có khoảng trắng bị coi là trống (báo lỗi bắt buộc) và KHÔNG gửi request create", async ({ page }) => {
         await openCreate(page);
-        await typeSelect(page).click();
+        await nameInput(page).fill("   ");
+        await urlInput(page).fill("   ");
+        await publicRadio(page, true).click();
+        await saveBtn(page).click();
+        await expect(formErrors(page)).toHaveText([MSG.name, MSG.url]);
+        await expect(page).toHaveURL(/\/admin\/permission\/create$/);
+      });
+
+      test("Chọn Public = False hiện bảng Capabilities (Category Permission / Type / Roles / Delete, 'No data') + nút Add Capability; chọn True thì ẩn", async ({ page }) => {
+        await openCreate(page);
+        await publicRadio(page, false).click();
+        await expect(formLabels(page)).toHaveText(["Permission Name", "API Url", "Public", "Capabilities"]);
+        await expect(capTable(page)).toHaveCount(1);
+        await expect(capTable(page).locator("thead th")).toHaveText(["Category Permission", "Type", "Roles", "Delete"]);
+        await expect(capRows(page)).toHaveCount(0);
+        await expect(capTable(page)).toContainText("No data");
+        await expect(addCapBtn(page)).toBeVisible();
+        await publicRadio(page, true).click();
+        await expect(capTable(page)).toHaveCount(0);
+        await expect(addCapBtn(page)).toHaveCount(0);
+      });
+
+      test("Public = False chưa thêm capability nào: Save báo 'At least one capability is required' và KHÔNG gửi request create", async ({ page }) => {
+        await openCreate(page);
+        await nameInput(page).fill("QA_UI_FAKE");
+        await urlInput(page).fill("/api/v1/qa-ui/fake");
+        await publicRadio(page, false).click();
+        await saveBtn(page).click();
+        await expect(formErrors(page)).toHaveText([MSG.noCaps]);
+        await expect(page).toHaveURL(/\/admin\/permission\/create$/);
+      });
+
+      test("Add Capability thêm 1 dòng trống (placeholder, 4 checkbox Roles chưa tick); Save báo 3 lỗi của dòng và KHÔNG gửi request create", async ({ page }) => {
+        await openCreate(page);
+        await nameInput(page).fill("QA_UI_FAKE");
+        await urlInput(page).fill("/api/v1/qa-ui/fake");
+        await publicRadio(page, false).click();
+        await addCapBtn(page).click();
+        await expect(capRows(page)).toHaveCount(1);
+        await expect(capRow(page, 0)).toContainText("Enter Category Permission");
+        await expect(capRow(page, 0)).toContainText("Enter type");
+        await expect(capRow(page, 0).locator("label.ant-checkbox-wrapper")).toHaveText(Object.values(HIERARCHY));
+        await expect(capRow(page, 0).locator("input[type=checkbox]:checked")).toHaveCount(0);
+        await saveBtn(page).click();
+        await expect(formErrors(page)).toHaveText([MSG.category, MSG.type, MSG.roles]);
+        await expect(page).toHaveURL(/\/admin\/permission\/create$/);
+      });
+
+      test("Dòng capability chưa tick Roles: Save báo lỗi 'Please select at least one role' và KHÔNG gửi request create", async ({ page }) => {
+        await openCreate(page);
+        await nameInput(page).fill("QA_UI_FAKE");
+        await urlInput(page).fill("/api/v1/qa-ui/fake");
+        await publicRadio(page, false).click();
+        await addCapBtn(page).click();
+        await capCategoryInput(page, 0).fill(QA_CATEGORY);
+        await nameInput(page).click();
+        await pickCapType(page, 0, "View");
+        await saveBtn(page).click();
+        await expect(formErrors(page)).toHaveText([MSG.roles]);
+        await expect(page).toHaveURL(/\/admin\/permission\/create$/);
+      });
+
+      test("Nút Delete xoá dòng capability ngay (không hỏi xác nhận); xoá hết thì về 'No data'", async ({ page }) => {
+        await openCreate(page);
+        await publicRadio(page, false).click();
+        await addCapBtn(page).click();
+        await addCapBtn(page).click();
+        await expect(capRows(page)).toHaveCount(2);
+        await capDelete(page, 1).click();
+        await expect(capRows(page)).toHaveCount(1);
+        await capDelete(page, 0).click();
+        await expect(capRows(page)).toHaveCount(0);
+        await expect(capTable(page)).toContainText("No data");
+        await expect(page.locator(".ant-popconfirm, .ant-modal-confirm")).toHaveCount(0);
+      });
+
+      test("Dropdown Type của dòng capability có 8 loại (List, View, Create, Edit, Delete, Execute, Export, Import)", async ({ page }) => {
+        await openCreate(page);
+        await publicRadio(page, false).click();
+        await addCapBtn(page).click();
+        await capTypeSelect(page, 0).click();
         await expect(openOptions(page)).toHaveText(TYPE_FORM_OPTIONS);
         await page.keyboard.press("Escape");
       });
 
-      test("Chọn Public = False hiện ô Roles (4 cấp, chưa tick); chọn True thì ẩn", async ({ page }) => {
-        await openCreate(page);
+      test("Mở form gọi permission/list {sasEntityHierarchyIds:[1,2,3,4]} (đọc) để nạp gợi ý Category; gõ Category lọc gợi ý không phân biệt hoa thường và chọn gợi ý thì điền vào ô", async ({ page }) => {
+        const [res] = await Promise.all([page.waitForResponse(isPermList), openCreate(page)]);
+        expect(bodyOf(reqOf(res))).toEqual({ sasEntityHierarchyIds: [1, 2, 3, 4] });
+        const categories = Object.keys((await res.json()).data ?? {});
+        test.skip(categories.length === 0, "permission/list không trả category nào");
+        const category = categories[0];
         await publicRadio(page, false).click();
-        await expect(page.locator("input[type=checkbox]")).toHaveCount(4);
-        for (const label of Object.values(HIERARCHY)) await expect(rolesItem(page), label).toContainText(label);
-        await expect(roleChecked(page)).toHaveCount(0);
-        await publicRadio(page, true).click();
-        await expect(page.locator("input[type=checkbox]")).toHaveCount(0);
+        await addCapBtn(page).click();
+        await capCategoryInput(page, 0).fill(category.toLowerCase());
+        await expect(openOptions(page).filter({ hasText: exact(category) })).toHaveCount(1);
+        for (const text of await openOptions(page).allInnerTexts()) expect(text.toLowerCase()).toContain(category.toLowerCase());
+        await openOptions(page).filter({ hasText: exact(category) }).click();
+        await expect(capCategoryInput(page, 0)).toHaveValue(category);
       });
 
-      test("Public = False nhưng chưa tick Roles: Save báo lỗi ở ô Roles và KHÔNG gửi request create", async ({ page }) => {
+      test("Category cho phép tự gõ giá trị mới (không có trong gợi ý): giá trị được giữ khi rời ô", async ({ page }) => {
         await openCreate(page);
-        await fillForm(page, { name: "QA_UI_FAKE", url: "/api/v1/qa-ui/fake", type: "VIEW", category: QA_CATEGORY, isPublic: false });
+        await publicRadio(page, false).click();
+        await addCapBtn(page).click();
+        const free = `QA_UI_FREE_CATEGORY_${Date.now()}`;
+        await capCategoryInput(page, 0).fill(free);
+        await expect(openOptions(page)).toHaveCount(0); // không có gợi ý nào khớp
+        await nameInput(page).click();
+        await expect(capCategoryInput(page, 0)).toHaveValue(free);
+      });
+
+      test("2 dòng capability cùng Category + Type: Save báo 'Duplicate capability' ở cả 2 dòng và KHÔNG gửi request create", async ({ page }) => {
+        await openCreate(page);
+        await fillForm(page, {
+          name: "QA_UI_FAKE_DUP",
+          url: "/api/v1/qa-ui/fake-dup",
+          isPublic: false,
+          capabilities: [
+            { category: QA_CATEGORY, type: "EDIT", hierarchyMap: [1] },
+            { category: QA_CATEGORY, type: "EDIT", hierarchyMap: [2] },
+          ],
+        });
         await saveBtn(page).click();
-        await expect(rolesItem(page).locator(".ant-form-item-explain-error")).toHaveText(MSG.status);
+        await expect(formErrors(page)).toHaveText([MSG.duplicate, MSG.duplicate]);
         await expect(page).toHaveURL(/\/admin\/permission\/create$/);
       });
 
-      test("Nhập đủ Name / URL / Type / Category / Public = False + Roles: Save gửi permission/create đúng payload, toast Success, về danh sách (request GIẢ)", async ({ page }) => {
+      test("Nhập đủ Name / URL / Public = False + 1 capability: Save gửi permission/create đúng payload, toast Success, về danh sách (request GIẢ)", async ({ page }) => {
         await mockWrites(page, MOCK_OK);
         await openCreate(page);
-        await fillForm(page, { name: "QA_UI_FAKE_A", url: "/api/v1/qa-ui/fake-a", type: "EDIT", category: QA_CATEGORY, isPublic: false, roles: [1, 4] });
+        await fillForm(page, {
+          name: "QA_UI_FAKE_A",
+          url: "/api/v1/qa-ui/fake-a",
+          isPublic: false,
+          capabilities: [{ category: QA_CATEGORY, type: "EDIT", hierarchyMap: [1, 4] }],
+        });
         const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "permission/create", body }];
-        expect(body).toEqual({
-          name: "QA_UI_FAKE_A",
-          url: "/api/v1/qa-ui/fake-a",
-          type: "EDIT",
-          category: QA_CATEGORY,
-          isPublic: false,
-          hierarchyMap: [1, 4],
-        });
+        expect(Object.keys(body).sort()).toEqual(["capabilities", "isPublic", "name", "url"]); // không còn type / category / hierarchyMap ở cấp ngoài
+        expect(body).toMatchObject({ name: "QA_UI_FAKE_A", url: "/api/v1/qa-ui/fake-a", isPublic: false });
+        expect(body.capabilities).toHaveLength(1);
+        expect(body.capabilities[0]).toMatchObject({ category: QA_CATEGORY, type: "EDIT" });
+        expect([...body.capabilities[0].hierarchyMap].sort(asc)).toEqual([1, 4]);
         await expect(toasts(page).filter({ hasText: "Success" })).toBeVisible();
         await expect(page).toHaveURL(/\/admin\/permission$/);
       });
 
-      test("Public = True: payload không có hierarchyMap (request GIẢ)", async ({ page }) => {
+      test("Nhiều capability (2 dòng khác Type): payload có đủ 2 capability, mỗi dòng giữ Category / Type / Roles riêng (request GIẢ)", async ({ page }) => {
         await mockWrites(page, MOCK_OK);
         await openCreate(page);
-        await fillForm(page, { name: "QA_UI_FAKE_B", url: "/api/v1/qa-ui/fake-b", type: "VIEW", category: QA_CATEGORY, isPublic: true });
+        const caps = [
+          { category: QA_CATEGORY, type: "VIEW", hierarchyMap: [1] },
+          { category: `${QA_CATEGORY}_2`, type: "LIST", hierarchyMap: [2, 3] },
+        ];
+        await fillForm(page, { name: "QA_UI_FAKE_M", url: "/api/v1/qa-ui/fake-m", isPublic: false, capabilities: caps });
         const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "permission/create", body }];
-        expect(body).toEqual({ name: "QA_UI_FAKE_B", url: "/api/v1/qa-ui/fake-b", type: "VIEW", category: QA_CATEGORY, isPublic: true });
+        expect(capKeys(body.capabilities)).toEqual(capKeys(caps));
         await expect(page).toHaveURL(/\/admin\/permission$/);
       });
 
-      test("Type được gửi lên dạng IN HOA (chọn Bypass -> BYPASS) (request GIẢ)", async ({ page }) => {
+      test("Public = True: payload có capabilities rỗng và không cần nhập capability (request GIẢ)", async ({ page }) => {
         await mockWrites(page, MOCK_OK);
         await openCreate(page);
-        await fillForm(page, { name: "QA_UI_FAKE_C", url: "/api/v1/qa-ui/fake-c", type: "BYPASS", category: QA_CATEGORY, isPublic: true });
+        await fillForm(page, { name: "QA_UI_FAKE_B", url: "/api/v1/qa-ui/fake-b", isPublic: true });
         const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "permission/create", body }];
-        expect(body.type).toBe("BYPASS");
+        expect(body).toEqual({ name: "QA_UI_FAKE_B", url: "/api/v1/qa-ui/fake-b", isPublic: true, capabilities: [] });
+        await expect(page).toHaveURL(/\/admin\/permission$/);
       });
 
-      test("Server báo lỗi khi tạo (response GIẢ): toast Error, ở lại form, dữ liệu đã nhập còn nguyên", async ({ page }) => {
+      test("Type được gửi lên dạng IN HOA (chọn Export -> EXPORT) (request GIẢ)", async ({ page }) => {
+        await mockWrites(page, MOCK_OK);
+        await openCreate(page);
+        await fillForm(page, {
+          name: "QA_UI_FAKE_C",
+          url: "/api/v1/qa-ui/fake-c",
+          isPublic: false,
+          capabilities: [{ category: QA_CATEGORY, type: "EXPORT", hierarchyMap: [2] }],
+        });
+        const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
+        const body = bodyOf(req);
+        allowedWrites = [{ url: "permission/create", body }];
+        expect(body.capabilities.map((c) => c.type)).toEqual(["EXPORT"]);
+      });
+
+      test("Server báo lỗi khi tạo (response GIẢ): toast Error, ở lại form, dữ liệu đã nhập (kể cả dòng capability) còn nguyên", async ({ page }) => {
         await mockWrites(page, { status: "fail", messageCode: "PERMISSION_EXIST", message: "PERMISSION_EXIST" });
         await openCreate(page);
-        await fillForm(page, { name: "QA_UI_FAKE_D", url: "/api/v1/qa-ui/fake-d", type: "LIST", category: QA_CATEGORY, isPublic: true });
+        await fillForm(page, {
+          name: "QA_UI_FAKE_D",
+          url: "/api/v1/qa-ui/fake-d",
+          isPublic: false,
+          capabilities: [{ category: QA_CATEGORY, type: "LIST", hierarchyMap: [3] }],
+        });
         const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
         allowedWrites = [{ url: "permission/create", body: bodyOf(req) }];
         await expect(toasts(page).filter({ hasText: "Error" })).toBeVisible();
         await expect(page).toHaveURL(/\/admin\/permission\/create$/);
         await expect(nameInput(page)).toHaveValue("QA_UI_FAKE_D");
+        await expect(capRows(page)).toHaveCount(1);
+        await expect(capCategoryInput(page, 0)).toHaveValue(QA_CATEGORY);
       });
 
       test("Cancel ở form Create về danh sách, không gửi request ghi", async ({ page }) => {
@@ -1133,7 +1504,7 @@ test.describe("Administration > Permissions", () => {
       });
     });
 
-    // ===== 9. Manage Columns =====
+    // ===== 10. Manage Columns =====
     test.describe("Manage Columns", () => {
       // hasText dạng RegExp khớp CHÍNH XÁC tên cột
       const item = (page, name) =>
@@ -1153,11 +1524,11 @@ test.describe("Administration > Permissions", () => {
 
       test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
         await columnBtn(page).click();
-        await item(page, "Category").locator("label").click();
-        expect(await headers(page)).not.toContain("Category");
+        await item(page, "Capabilities").locator("label").click();
+        expect(await headers(page)).not.toContain("Capabilities");
         expect(await headers(page)).toHaveLength(COLUMNS.length - 1);
 
-        await item(page, "Category").locator("label").click();
+        await item(page, "Capabilities").locator("label").click();
         expect(await headers(page)).toEqual(COLUMNS);
       });
 
@@ -1166,51 +1537,59 @@ test.describe("Administration > Permissions", () => {
         const names = await columnValues(page, "Name");
         const urls = await columnValues(page, "URL");
         await columnBtn(page).click();
-        await item(page, "Category").locator("label").click();
+        await item(page, "Capabilities").locator("label").click();
         expect(await columnValues(page, "Name")).toEqual(names);
         expect(await columnValues(page, "URL")).toEqual(urls);
-        expect(await headers(page)).not.toContain("Category");
+        expect(await headers(page)).not.toContain("Capabilities");
       });
 
       test("Cấu hình cột không được lưu: tải lại trang thì hiện đủ cột", async ({ page }) => {
         await columnBtn(page).click();
-        await item(page, "Category").locator("label").click();
-        expect(await headers(page)).not.toContain("Category");
+        await item(page, "Capabilities").locator("label").click();
+        expect(await headers(page)).not.toContain("Capabilities");
         await openPage(page); // reload
         expect(await headers(page)).toEqual(COLUMNS);
       });
     });
 
-    // ===== 10. Ghi nhớ filter =====
+    // ===== 11. Ghi nhớ filter / sort =====
     test.describe("Ghi nhớ filter", () => {
       test("Filter và số dòng / trang được ghi nhớ sau khi reload trang", async ({ page }) => {
-        const { json } = await search(page);
-        test.skip(json.data.list.length === 0, "Không có dữ liệu");
-        const x = json.data.list[0];
+        const x = await withCaps(page);
         const term = x.name.slice(0, 5);
+        const type = x.capabilities[0].type;
         await typeFilter(page, "name", term);
-        await selectOption(page, "types", x.type);
+        await selectOption(page, "types", type);
         await search(page);
         await pageSizeSelect(page).click();
         await reloadBy(page, () => openOptions(page).filter({ hasText: "20 / page" }).click());
 
         const [req] = await Promise.all([page.waitForRequest(isList), openPage(page)]); // reload
-        expect(bodyOf(req)).toMatchObject({ pageSize: 20, filters: { name: term, types: [x.type] } });
+        expect(bodyOf(req)).toMatchObject({ pageSize: 20, filters: { name: term, types: [type] } });
         await expect(filterEl(page, "name").locator("input")).toHaveValue(term);
-        expect(await selectedTitles(page, "types")).toEqual([x.type]);
+        expect(await selectedTitles(page, "types")).toEqual([type]);
         await expect(pageSizeSelect(page)).toContainText("20 / page");
       });
 
-      test("Sau Reset rồi reload: filter không còn được ghi nhớ", async ({ page }) => {
-        const { json } = await search(page);
-        test.skip(json.data.list.length === 0, "Không có dữ liệu");
-        await selectOption(page, "public", json.data.list[0].isPublic ? "True" : "False");
+      test("Sort được ghi nhớ sau khi reload trang (sorter__admin_permission)", async ({ page }) => {
         await search(page);
+        await reloadBy(page, () => th(page, "Name").click());
+        const [req] = await Promise.all([page.waitForRequest(isList), openPage(page)]); // reload
+        expect(bodyOf(req)).toMatchObject({ sortBy: "name", sortDirection: "asc" });
+        await expect(th(page, "Name")).toHaveAttribute("aria-sort", "ascending");
+      });
+
+      test("Sau Reset rồi reload: filter và sort không còn được ghi nhớ", async ({ page }) => {
+        const x = await withCaps(page);
+        await selectOption(page, "public", x.isPublic ? "True" : "False");
+        await search(page);
+        await reloadBy(page, () => th(page, "Name").click());
         await reloadBy(page, () => resetBtn(page).click());
 
-        await openPage(page); // reload
+        const [req] = await Promise.all([page.waitForRequest(isList), openPage(page)]); // reload
+        expect(bodyOf(req)).toEqual(DEFAULT_BODY);
         await expect(page.locator(".NextGen-filter-element .ant-select-selection-item")).toHaveCount(0);
-        await expect(rows(page)).toHaveCount(Math.min(10, json.data.totalCount));
+        await expect(th(page, "Name")).not.toHaveAttribute("aria-sort", /ascending|descending/);
       });
     });
   });
@@ -1220,7 +1599,11 @@ test.describe("Administration > Permissions", () => {
     test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
     test.describe.configure({ mode: "serial" });
 
-    let qa; // { id, name, url, type, category, hierarchyMap } - quyền QA gốc (name QA_UI_PERM_<ts>, Public = False, Roles = Admin)
+    // Quyền QA gốc: { id, name, url, isPublic, capabilities: [{ category, type, hierarchyMap }] }
+    // (name QA_UI_PERM_<ts>, Public = False, 1 capability VIEW của QA_UI_CATEGORY cho Admin)
+    let qa;
+    const QA_CAPS = [{ category: QA_CATEGORY, type: "VIEW", hierarchyMap: [1] }];
+    const toQa = (x) => ({ id: x.id, name: x.name, url: x.url, isPublic: x.isPublic, capabilities: x.capabilities.map(capPlain) });
 
     // Lọc danh sách theo Name của quyền QA (bỏ qua bước gõ nếu filter đã được app ghi nhớ) rồi Search. Trả về { body, json }
     async function filterQa(page, name) {
@@ -1232,14 +1615,18 @@ test.describe("Administration > Permissions", () => {
     async function findQa(page) {
       const { json } = await filterQa(page, QA_PREFIX);
       const x = json.data.list.find((r) => new RegExp(`^${QA_PREFIX}\\d+$`).test(r.name));
-      return x ? { id: x.id, name: x.name, url: x.url, type: x.type, category: x.category, isPublic: x.isPublic, hierarchyMap: x.hierarchyMap } : null;
+      return x ? toQa(x) : null;
     }
+
+    // Vị trí dòng của quyền QA (theo id) trong bảng hiện tại
+    const qaRowIndex = (page) =>
+      rows(page).evaluateAll((trs, id) => trs.findIndex((tr) => tr.children[0].innerText.trim() === String(id)), qa.id);
 
     // Mở lại danh sách (reload), lọc theo quyền QA (theo name hiện tại) và mở màn hình Update. Trả về permission/view (data)
     async function openQaUpdate(page, name = qa.name) {
       await openPage(page);
       await filterQa(page, name);
-      const i = await rows(page).evaluateAll((trs, id) => trs.findIndex((tr) => tr.children[0].innerText.trim() === String(id)), qa.id);
+      const i = await qaRowIndex(page);
       expect(i, `Không thấy quyền QA ${qa.id} trong danh sách`).toBeGreaterThanOrEqual(0);
       return openUpdate(page, i);
     }
@@ -1255,44 +1642,36 @@ test.describe("Administration > Permissions", () => {
       return body;
     }
 
+    // Tìm quyền QA theo id (kể cả khi đang bị đổi tên giữa chừng: tên luôn giữ tiền tố QA_UI_PERM_)
+    async function findQaById(page) {
+      await typeFilter(page, "name", QA_PREFIX);
+      const { json } = await search(page);
+      const x = json.data.list.find((r) => r.id === qa.id);
+      if (!x) await resetBodies(page).catch(() => {});
+      return x ? toQa(x) : null;
+    }
+
     // Đưa quyền QA về giá trị gốc (nếu bị đổi). Dùng trong finally / afterAll; chỉ ghi lên đúng quyền QA
     async function restoreQa(page) {
       await openPage(page);
       const cur = await findQaById(page);
       if (!cur) return;
-      const same =
-        cur.name === qa.name &&
-        cur.url === qa.url &&
-        cur.type === qa.type &&
-        cur.category === qa.category &&
-        cur.isPublic === qa.isPublic &&
-        JSON.stringify([...(cur.hierarchyMap ?? [])].sort(asc)) === JSON.stringify([...(qa.hierarchyMap ?? [])].sort(asc));
-      if (same) return;
+      const sameCaps = JSON.stringify(capKeys(cur.capabilities)) === JSON.stringify(capKeys(qa.capabilities));
+      if (cur.name === qa.name && cur.url === qa.url && cur.isPublic === qa.isPublic && sameCaps) return;
       await openQaUpdate(page, cur.name);
       await nameInput(page).fill(qa.name);
       await urlInput(page).fill(qa.url);
-      await categoryInput(page).fill(qa.category);
-      if (cur.type !== qa.type) await pickType(page, typeLabel(qa.type));
       if (cur.isPublic !== qa.isPublic) await publicRadio(page, qa.isPublic).click();
-      if (!qa.isPublic) {
-        for (const h of [1, 2, 3, 4]) {
-          const want = (qa.hierarchyMap ?? []).includes(h);
-          if ((await roleBox(page, h).locator("input").isChecked()) !== want) await roleBox(page, h).click();
+      if (!qa.isPublic && !sameCaps) {
+        // Xoá hết dòng hiện có rồi nhập lại đúng các capability gốc
+        while ((await capRows(page).count()) > 0) await capDelete(page, 0).click();
+        for (const [i, c] of qa.capabilities.entries()) {
+          await addCapBtn(page).click();
+          await expect(capRows(page)).toHaveCount(i + 1);
+          await fillCapRow(page, i, c);
         }
       }
-      await saveUpdate(page, { name: qa.name, url: qa.url, category: qa.category, isPublic: qa.isPublic });
-    }
-
-    // Tìm quyền QA theo id (kể cả khi đang bị đổi tên giữa chừng): lọc theo category QA_UI_CATEGORY hoặc theo tiền tố tên
-    async function findQaById(page) {
-      for (const [id, term] of [["name", QA_PREFIX], ["category", qa.category]]) {
-        await typeFilter(page, id, term);
-        const { json } = await search(page);
-        const x = json.data.list.find((r) => r.id === qa.id);
-        if (x) return x;
-        await resetBodies(page).catch(() => {});
-      }
-      return null;
+      await saveUpdate(page, { name: qa.name, url: qa.url, isPublic: qa.isPublic });
     }
 
     test.afterAll(async ({ browser }) => {
@@ -1302,7 +1681,7 @@ test.describe("Administration > Permissions", () => {
       const page = await ctx.newPage();
       try {
         await page.addInitScript(() => {
-          for (const k of Object.keys(localStorage)) if (/admin_permission_(filter|page_size)$/.test(k)) localStorage.removeItem(k);
+          for (const k of Object.keys(localStorage)) if (/admin_permission_(filter|page_size)$|sorter__admin_permission$/.test(k)) localStorage.removeItem(k);
         });
         await restoreQa(page);
       } finally {
@@ -1323,12 +1702,12 @@ test.describe("Administration > Permissions", () => {
         if (w.url === "permission/update") expect(w.body.id, "permission/update phải nhắm đúng quyền QA").toBe(qa.id);
         if (w.url === "permission/create") {
           expect(w.body.name, "permission/create chỉ dùng name QA_UI_PERM_...").toMatch(new RegExp(`^${QA_PREFIX}\\d+$`));
-          expect(w.body.category, "permission/create chỉ dùng category QA").toBe(QA_CATEGORY);
+          for (const c of w.body.capabilities) expect(c.category, "permission/create chỉ dùng category QA").toBe(QA_CATEGORY);
         }
       }
     });
 
-    test("Tạo quyền QA (chỉ khi CHƯA có quyền QA_UI_PERM_ nào - quyền không xoá được bằng UI): Save gửi permission/create, về danh sách, dòng mới có đủ giá trị", async ({ page }) => {
+    test("Tạo quyền QA (chỉ khi CHƯA có quyền QA_UI_PERM_ nào - quyền không xoá được bằng UI): Save gửi permission/create, về danh sách, dòng mới có đủ giá trị và hộp thoại Capabilities đúng", async ({ page }) => {
       qa = await findQa(page);
       test.skip(!!qa, `Đã có quyền QA ${qa?.name} (do lần chạy trước tạo) - không tạo thêm vì màn hình không có chức năng xoá`);
 
@@ -1336,9 +1715,9 @@ test.describe("Administration > Permissions", () => {
       await openCreate(page);
       const name = `${QA_PREFIX}${Date.now()}`;
       const url = `/api/v1/qa-ui/${Date.now()}`;
-      await fillForm(page, { name, url, type: "VIEW", category: QA_CATEGORY, isPublic: false, roles: [1] });
+      await fillForm(page, { name, url, isPublic: false, capabilities: QA_CAPS });
       const [req, res] = await Promise.all([page.waitForRequest(isCreate), page.waitForResponse(isCreate), saveBtn(page).click()]);
-      expect(bodyOf(req)).toEqual({ name, url, type: "VIEW", category: QA_CATEGORY, isPublic: false, hierarchyMap: [1] });
+      expect(bodyOf(req)).toEqual({ name, url, isPublic: false, capabilities: QA_CAPS });
       const json = await res.json();
       expect(json.status, JSON.stringify(json)).toBe("success");
       await expect(page).toHaveURL(/\/admin\/permission$/);
@@ -1349,40 +1728,49 @@ test.describe("Administration > Permissions", () => {
       const row = rows(page).filter({ hasText: name });
       await expect(row).toHaveCount(1);
       await expect(row.locator("td").nth(COL.url)).toHaveText(url);
-      await expect(row.locator("td").nth(COL.type)).toHaveText("VIEW");
       await expect(row.locator("td").nth(COL.public)).toHaveText("False");
-      await expect(row.locator("td").nth(COL.category)).toHaveText(QA_CATEGORY);
-      await expect(row.locator("td").nth(COL.roles).locator(".ant-tag")).toHaveText(["Admin"]);
+      await expect(row.locator("td").nth(COL.capabilities)).toHaveText(itemsText(1));
+      await openCaps(page, await rows(page).evaluateAll((trs, n) => trs.findIndex((tr) => tr.innerText.includes(n)), name));
+      expect(await capDialogRows(page)).toEqual([{ no: "1", category: QA_CATEGORY, type: "View", roles: ["Admin"] }]);
+      await closeCaps(page);
       qa = await findQa(page);
       expect(qa, "Không tìm thấy quyền QA vừa tạo qua filter Name").not.toBeNull();
       expect(qa.name).toBe(name);
     });
 
-    test("Tìm được quyền QA bằng filter Name / Category / URL và form Update hiển thị đúng giá trị", async ({ page }) => {
+    test("Tìm được quyền QA bằng filter Name / Category / URL / Type và form Update hiển thị đúng giá trị", async ({ page }) => {
       qa = qa ?? (await findQa(page));
       test.skip(!qa, "Chưa có quyền QA");
+      test.skip(!qa.capabilities.length, "Quyền QA không có capability");
+      const cap = qa.capabilities[0];
       await resetBodies(page);
-      for (const [id, term] of [["category", qa.category], ["url", qa.url]]) {
+      for (const [id, term] of [["category", cap.category], ["url", qa.url]]) {
         await typeFilter(page, id, term);
         const { json } = await search(page);
         expect(json.data.list.map((r) => r.id), id).toContain(qa.id);
         await resetBodies(page);
       }
+      await selectOption(page, "types", cap.type);
+      await typeFilter(page, "name", qa.name);
+      const { json } = await search(page);
+      expect(json.data.list.map((r) => r.id), `Type = ${cap.type} + Name`).toContain(qa.id);
+      await resetBodies(page);
+
       const data = await openQaUpdate(page);
-      expect(data).toMatchObject({ id: qa.id, name: qa.name, url: qa.url, type: qa.type, category: qa.category, isPublic: false });
-      await expect(typeSelect(page)).toContainText(typeLabel(qa.type));
-      await expect(roleBox(page, 1).locator("input")).toBeChecked();
+      expect(data).toMatchObject({ id: qa.id, name: qa.name, url: qa.url, isPublic: false });
+      expect(capKeys(data.capabilities)).toEqual(capKeys(qa.capabilities));
+      await expect.poll(async () => capKeys(await readFormCaps(page))).toEqual(capKeys(qa.capabilities));
     });
 
-    test("Sửa Name / URL / Category: Save gửi permission/update, toast Success, về danh sách, dòng đổi giá trị; rồi khôi phục", async ({ page }) => {
+    test("Sửa Name / URL: Save gửi permission/update, toast Success, về danh sách, dòng đổi giá trị; rồi khôi phục", async ({ page }) => {
       test.skip(!qa, "Chưa có quyền QA");
-      const edited = { name: `${qa.name}_E`, url: `${qa.url}/e`, category: `${QA_CATEGORY}_E` };
+      const edited = { name: `${qa.name}_E`, url: `${qa.url}/e` };
       try {
         await openQaUpdate(page);
         await nameInput(page).fill(edited.name);
         await urlInput(page).fill(edited.url);
-        await categoryInput(page).fill(edited.category);
-        await saveUpdate(page, { ...edited, type: qa.type, isPublic: false, hierarchyMap: [1] });
+        const body = await saveUpdate(page, { ...edited, isPublic: false });
+        expect(capKeys(body.capabilities)).toEqual(capKeys(qa.capabilities));
         await expect(toasts(page).filter({ hasText: "Success" })).toBeVisible();
 
         await settle(page);
@@ -1392,7 +1780,6 @@ test.describe("Administration > Permissions", () => {
         expect(json.data.list[0]).toMatchObject({ id: qa.id, ...edited });
         await expect(cellAt(page, 0, COL.name)).toHaveText(edited.name);
         await expect(cellAt(page, 0, COL.url)).toHaveText(edited.url);
-        await expect(cellAt(page, 0, COL.category)).toHaveText(edited.category);
         // Mở lại form Update: hiển thị giá trị mới
         const data = await openUpdate(page, 0);
         expect(data).toMatchObject(edited);
@@ -1402,64 +1789,81 @@ test.describe("Administration > Permissions", () => {
       await openPage(page);
       await resetBodies(page).catch(() => {});
       const { json } = await filterQa(page, qa.name);
-      expect(json.data.list.find((r) => r.id === qa.id)).toMatchObject({ name: qa.name, url: qa.url, category: qa.category });
+      expect(json.data.list.find((r) => r.id === qa.id)).toMatchObject({ name: qa.name, url: qa.url });
     });
 
-    test("Đổi Type: Save rồi cột Type đổi theo; khôi phục Type gốc", async ({ page }) => {
+    test("Thêm capability thứ 2 (Edit, House + Agent): Save, cột Capabilities thành '2 Items', hộp thoại hiện đủ 2 dòng; rồi xoá lại (khôi phục)", async ({ page }) => {
       test.skip(!qa, "Chưa có quyền QA");
-      const newType = qa.type === "LIST" ? "VIEW" : "LIST";
+      // Chọn Type chưa có trong category QA của quyền (tránh báo "Duplicate capability")
+      const addedType = ["EDIT", "LIST", "DELETE"].find((t) => !qa.capabilities.some((c) => c.category === QA_CATEGORY && c.type === t));
+      const added = { category: QA_CATEGORY, type: addedType, hierarchyMap: [2, 4] };
       try {
         await openQaUpdate(page);
-        await pickType(page, typeLabel(newType));
-        await saveUpdate(page, { type: newType, name: qa.name });
-        await settle(page);
-        const { json } = await filterQa(page, qa.name);
-        expect(json.data.list.find((r) => r.id === qa.id).type).toBe(newType);
-        await expect(rowOfId(page, qa.id).locator("td").nth(COL.type)).toHaveText(newType);
-      } finally {
-        await restoreQa(page);
-      }
-    });
-
-    test("Thêm cấp Agent vào Roles: Save, cột Roles hiện 'Admin' + 'Agent'; rồi bỏ lại (khôi phục)", async ({ page }) => {
-      test.skip(!qa, "Chưa có quyền QA");
-      try {
-        await openQaUpdate(page);
-        await roleBox(page, 4).click();
-        await expect(roleBox(page, 4).locator("input")).toBeChecked();
+        await addCapBtn(page).click();
+        await expect(capRows(page)).toHaveCount(qa.capabilities.length + 1);
+        await fillCapRow(page, qa.capabilities.length, added);
         const body = await saveUpdate(page, { name: qa.name, isPublic: false });
-        expect([...body.hierarchyMap].sort(asc)).toEqual([1, 4]);
+        expect(capKeys(body.capabilities)).toEqual(capKeys([...qa.capabilities, added]));
         await settle(page);
+
         const { json } = await filterQa(page, qa.name);
-        expect([...json.data.list.find((r) => r.id === qa.id).hierarchyMap].sort(asc)).toEqual([1, 4]);
-        await expect(rowOfId(page, qa.id).locator("td").nth(COL.roles).locator(".ant-tag")).toHaveText(["Admin", "Agent"]);
-        const view = await openUpdate(page, await rows(page).evaluateAll((trs, id) => trs.findIndex((tr) => tr.children[0].innerText.trim() === String(id)), qa.id));
-        expect([...view.hierarchyMap].sort(asc)).toEqual([1, 4]);
-        await expect(roleBox(page, 4).locator("input")).toBeChecked();
+        const cur = json.data.list.find((r) => r.id === qa.id);
+        expect(capKeys(cur.capabilities)).toEqual(capKeys([...qa.capabilities, added]));
+        await expect(rowOfId(page, qa.id).locator("td").nth(COL.capabilities)).toHaveText(itemsText(2));
+        await openCaps(page, await qaRowIndex(page));
+        expect(await actualDialogKeys(page)).toEqual(expectedDialogKeys([...qa.capabilities, added]));
+        await closeCaps(page);
+      } finally {
+        await restoreQa(page);
+      }
+      await filterQa(page, qa.name);
+      await expect(rowOfId(page, qa.id).locator("td").nth(COL.capabilities)).toHaveText(itemsText(qa.capabilities.length));
+    });
+
+    test("Đổi Type / Roles của capability gốc: Save rồi hộp thoại đổi theo; khôi phục giá trị gốc", async ({ page }) => {
+      test.skip(!qa, "Chưa có quyền QA");
+      test.skip(qa.capabilities.length !== 1, "Chỉ chạy khi quyền QA có đúng 1 capability (đổi Type không gây trùng dòng khác)");
+      const base = qa.capabilities[0];
+      const newType = base.type === "LIST" ? "VIEW" : "LIST";
+      const extraRole = [3, 4, 2].find((h) => !base.hierarchyMap.includes(h)); // cấp được tick thêm
+      test.skip(!extraRole, "Capability gốc đã có đủ các cấp");
+      const changed = { category: base.category, type: newType, hierarchyMap: [...base.hierarchyMap, extraRole] };
+      try {
+        await openQaUpdate(page);
+        await pickCapType(page, 0, typeLabel(newType));
+        await capRoleBox(page, 0, extraRole).click();
+        const body = await saveUpdate(page, { name: qa.name, isPublic: false });
+        expect(capKeys(body.capabilities)).toEqual(capKeys([changed]));
+        await settle(page);
+        await filterQa(page, qa.name);
+        await openCaps(page, await qaRowIndex(page));
+        expect(await actualDialogKeys(page)).toEqual(expectedDialogKeys([changed]));
+        await closeCaps(page);
       } finally {
         await restoreQa(page);
       }
     });
 
-    test("Đổi Public thành True: Save, dòng có Public = True và Roles trống; rồi trả về False + Admin (khôi phục)", async ({ page }) => {
+    test("Đổi Public thành True: Save, dòng có Public = True và '0 Items' (nút bị khoá); rồi trả về False + capability gốc (khôi phục)", async ({ page }) => {
       test.skip(!qa, "Chưa có quyền QA");
       try {
         await openQaUpdate(page);
         await publicRadio(page, true).click();
-        await expect(page.locator("input[type=checkbox]")).toHaveCount(0);
+        await expect(capTable(page)).toHaveCount(0);
         const body = await saveUpdate(page, { name: qa.name, isPublic: true });
-        expect(body.hierarchyMap ?? [], "Quyền Public không được kèm Roles").toEqual([]);
+        expect(body.capabilities, "Quyền Public không được kèm capability").toEqual([]);
         await settle(page);
         const { json } = await filterQa(page, qa.name);
-        expect(json.data.list.find((r) => r.id === qa.id)).toMatchObject({ isPublic: true });
+        expect(json.data.list.find((r) => r.id === qa.id)).toMatchObject({ isPublic: true, capabilities: [] });
         await expect(rowOfId(page, qa.id).locator("td").nth(COL.public)).toHaveText("True");
-        await expect(rowOfId(page, qa.id).locator("td").nth(COL.roles).locator(".ant-tag")).toHaveCount(0);
+        await expect(rowOfId(page, qa.id).locator("td").nth(COL.capabilities)).toHaveText(itemsText(0));
+        await expect(rowOfId(page, qa.id).locator("td").nth(COL.capabilities).locator("button")).toBeDisabled();
       } finally {
         await restoreQa(page);
       }
       await filterQa(page, qa.name);
       await expect(rowOfId(page, qa.id).locator("td").nth(COL.public)).toHaveText("False");
-      await expect(rowOfId(page, qa.id).locator("td").nth(COL.roles).locator(".ant-tag")).toHaveText(["Admin"]);
+      await expect(rowOfId(page, qa.id).locator("td").nth(COL.capabilities)).toHaveText(itemsText(qa.capabilities.length));
     });
   });
 });
