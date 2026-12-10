@@ -64,6 +64,7 @@ const MODULES = [
   "Event Contents",
   "Game Categories",
   "Game Recommendation Contents",
+  "Game Recommendation Settings",
   "Game Recommendations",
   "Games",
   "Geofencing",
