@@ -15,9 +15,12 @@
 //  - Add New -> /agent/roles/create: House -> Master Agent -> Agent (3 dropdown phụ thuộc: chọn House thì gọi dropdown/masteragent {houseId} và mở khoá Master Agent;
 //    chọn Master Agent thì gọi dropdown/agent {masterAgentId} và mở khoá Agent; đổi cấp trên thì cấp dưới bị xoá), Agent Role Name (3-50 ký tự), Agent Role Code (3-50 ký tự),
 //    Permission (cây checkbox từ permission/list {sasEntityHierarchyIds:[4]}; bắt buộc chọn ít nhất 1 quyền; có "Access all", checkbox từng nhóm, checkbox từng quyền). Cả 5 ô đều bắt buộc.
-//    Save gọi role/create {sasEntityId (của agent), name, code, house, masterAgent, agent, permissionIds}. Sau khi lưu / Cancel app quay lại bằng lịch sử trình duyệt
+//    Save gọi role/create {sasEntityId (của agent), name, code, house, masterAgent, agent, capabilities}. Sau khi lưu / Cancel app quay lại bằng lịch sử trình duyệt
 //    (history back) nên phải đi vào form từ màn hình danh sách (bấm Add New / icon), không goto thẳng URL.
-//  - Update: House / Master Agent / Agent bị khoá, sửa được Name / Code / Permission; Save gọi role/edit {sasEntityId, name, code, id, permissionIds}.
+//  - Update: House / Master Agent / Agent bị khoá, sửa được Name / Code / Permission; Save gọi role/edit {sasEntityId, name, code, id, capabilities}.
+//  - Quyền dạng Capabilities: mỗi quyền định danh bằng cặp (nhóm, hành động), KHÔNG có id số. permission/list và role/view trả
+//    { <NHÓM>: { <HÀNH ĐỘNG>: { value } } }; checkbox của quyền nằm trong #permissions_<NHÓM> với value = hành động (VIEW / CREATE / ...);
+//    role/create | role/edit gửi capabilities: [{ category: <NHÓM>, type: <HÀNH ĐỘNG> }].
 //
 // AN TOÀN DỮ LIỆU:
 //  - Mọi describe trừ cuối là "chỉ đọc": request ghi (role/create, role/edit) bị chặn ở tầng mạng (route.abort); test kiểm tra payload / thông báo
@@ -150,11 +153,25 @@ const childBoxes = (page, key) => group(page, key).locator("input[type=checkbox]
 const groupBox = (page, key) =>
   group(page, key).locator("xpath=ancestor::div[contains(@class,'ant-col-sm-12')][1]/preceding-sibling::div[1]//input[@type='checkbox']");
 const allBoxes = (page) => page.locator(".ant-card").nth(1).locator("input[type=checkbox]");
-const permBox = (page, id) => page.locator(`input[type=checkbox][value="${id}"]`);
+// Checkbox của 1 quyền: nằm trong #permissions_<NHÓM>, value = hành động (VIEW / CREATE / EDIT ...). id = "<NHÓM>:<HÀNH ĐỘNG>" (xem flatPerms)
+const permBox = (page, id) => {
+  const [key, action] = id.split(":");
+  return group(page, key).locator(`input[type=checkbox][value="${action}"]`);
+};
 
-// Danh sách phẳng { key, action, id } từ response permission/list (hoặc role/view.permissions)
+// Màn hình Capabilities: quyền KHÔNG còn id số, định danh bằng cặp (nhóm, hành động).
+// permission/list và role/view.permissions có dạng { <NHÓM>: { <HÀNH ĐỘNG>: { value } } }.
+// Danh sách phẳng { key, action, id, value } với id = "<NHÓM>:<HÀNH ĐỘNG>" (vd "GAME_PERMISSION:VIEW")
 const flatPerms = (data) =>
-  Object.entries(data).flatMap(([key, acts]) => Object.entries(acts).map(([action, v]) => ({ key, action, id: v.id, value: v.value })));
+  Object.entries(data).flatMap(([key, acts]) => Object.entries(acts).map(([action, v]) => ({ key, action, id: `${key}:${action}`, value: v.value })));
+// capabilities [{category, type}] trong body role/create | role/edit -> danh sách id "<NHÓM>:<HÀNH ĐỘNG>" đã sắp xếp
+const capIds = (body) => (body.capabilities ?? []).map((c) => `${c.category}:${c.type}`).sort();
+// Danh sách id "<NHÓM>:<HÀNH ĐỘNG>" -> capabilities [{category, type}] mong đợi
+const toCaps = (ids) =>
+  ids.map((id) => {
+    const [category, type] = id.split(":");
+    return { category, type };
+  });
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
@@ -377,14 +394,15 @@ async function fillValidForm(page, houses, { name, code, permId, chain } = {}) {
 }
 
 // Payload role/create mong đợi của form đã điền
-const createBody = (picked, { name, code, permissionIds }) => ({
+// ids = danh sách "<NHÓM>:<HÀNH ĐỘNG>" của các quyền đã chọn
+const createBody = (picked, { name, code, ids }) => ({
   sasEntityId: picked.agent.sasEntityId,
   name,
   code,
   house: picked.house.value,
   masterAgent: picked.master.value,
   agent: picked.agent.value,
-  permissionIds,
+  capabilities: toCaps(ids),
 });
 
 // ---------------------------------------------------------------------------
@@ -1303,8 +1321,8 @@ test.describe("Agent > Agent Roles", () => {
         expect(groupIds).toEqual(keys.map((k) => `permissions_${k}`));
         const flat = flatPerms(perms);
         for (const k of keys) {
-          const ids = await childBoxes(page, k).evaluateAll((els) => els.map((e) => Number(e.value)));
-          expect(ids.sort(asc), `nhóm ${k}`).toEqual(flat.filter((p) => p.key === k).map((p) => p.id).sort(asc));
+          const ids = await childBoxes(page, k).evaluateAll((els, key) => els.map((e) => `${key}:${e.value}`), k);
+          expect(ids.sort(), `nhóm ${k}`).toEqual(flat.filter((p) => p.key === k).map((p) => p.id).sort());
         }
         expect(await allBoxes(page).count()).toBe(1 + keys.length + flat.length); // + ô 'Access all'
         expect(await page.locator(".ant-card input[type=checkbox]:checked").count()).toBe(0);
@@ -1443,7 +1461,7 @@ test.describe("Agent > Agent Roles", () => {
         await expect(page).toHaveURL(/\/agent\/roles$/);
       });
 
-      test("Save hợp lệ gửi đúng role/create {sasEntityId, name, code, house, masterAgent, agent, permissionIds}; thành công thì về danh sách (response GIẢ, không ghi thật)", async ({ page }) => {
+      test("Save hợp lệ gửi đúng role/create {sasEntityId, name, code, house, masterAgent, agent, capabilities}; thành công thì về danh sách (response GIẢ, không ghi thật)", async ({ page }) => {
         await mockWrites(page, { ...MOCK_OK, messageCode: "CREATE_ROLE_SUCCESS", message: "Role created successfully" });
         const { houses, perms, chain } = await openCreate(page);
         const flat = flatPerms(perms);
@@ -1454,13 +1472,13 @@ test.describe("Agent > Agent Roles", () => {
 
         const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
         const body = bodyOf(req);
-        expect(body).toEqual(createBody(picked, { name, code, permissionIds: [flat[0].id] }));
+        expect(body).toEqual(createBody(picked, { name, code, ids: [flat[0].id] }));
         allowedWrites = [{ url: "role/create", body }];
         await expect(page).toHaveURL(/\/agent\/roles$/);
         await expect(toasts(page).filter({ hasText: "Success" })).toBeVisible();
       });
 
-      test("Chọn 'Access all' rồi Save: permissionIds gồm TẤT CẢ id quyền của permission/list (response GIẢ)", async ({ page }) => {
+      test("Chọn 'Access all' rồi Save: capabilities gồm TẤT CẢ quyền (nhóm + hành động) của permission/list (response GIẢ)", async ({ page }) => {
         await mockWrites(page, MOCK_OK);
         const { houses, perms, chain } = await openCreate(page);
         const flat = flatPerms(perms);
@@ -1470,10 +1488,10 @@ test.describe("Agent > Agent Roles", () => {
         const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "role/create", body }];
-        expect([...body.permissionIds].sort(asc)).toEqual(flat.map((p) => p.id).sort(asc));
+        expect(capIds(body)).toEqual(flat.map((p) => p.id).sort());
       });
 
-      test("Chọn nhóm + 1 quyền lẻ: permissionIds đúng các quyền đã chọn, không gửi quyền chưa chọn (response GIẢ)", async ({ page }) => {
+      test("Chọn nhóm + 1 quyền lẻ: capabilities đúng các quyền đã chọn, không gửi quyền chưa chọn (response GIẢ)", async ({ page }) => {
         await mockWrites(page, MOCK_OK);
         const { houses, perms, chain } = await openCreate(page);
         const keys = Object.keys(perms);
@@ -1482,11 +1500,11 @@ test.describe("Agent > Agent Roles", () => {
         await groupBox(page, keys[1]).click();
         const single = flatPerms(perms).find((p) => p.key === keys[0]);
         await permBox(page, single.id).click();
-        const expected = [...flatPerms(perms).filter((p) => p.key === keys[1]).map((p) => p.id), single.id].sort(asc);
+        const expected = [...flatPerms(perms).filter((p) => p.key === keys[1]).map((p) => p.id), single.id].sort();
         const [req] = await Promise.all([page.waitForRequest(isCreate), saveBtn(page).click()]);
         const body = bodyOf(req);
         allowedWrites = [{ url: "role/create", body }];
-        expect([...body.permissionIds].sort(asc)).toEqual(expected);
+        expect(capIds(body)).toEqual(expected);
       });
 
       test("Server báo trùng Name (response GIẢ ROLE_NAME_EXIST): toast Error, ở lại form", async ({ page }) => {
@@ -1591,7 +1609,7 @@ test.describe("Agent > Agent Roles", () => {
         await expect(rows(page).first()).toBeVisible();
       });
 
-      test("Save không đổi gì gửi đúng role/edit {sasEntityId, name, code, id, permissionIds}; thành công: toast 'Successfully Updated' + về danh sách (response GIẢ, không ghi thật)", async ({ page }) => {
+      test("Save không đổi gì gửi đúng role/edit {sasEntityId, name, code, id, capabilities}; thành công: toast 'Successfully Updated' + về danh sách (response GIẢ, không ghi thật)", async ({ page }) => {
         await mockWrites(page, { ...MOCK_OK, messageCode: "EDIT_ROLE_SUCCESS", message: "Role updated successfully" });
         const { json } = await search(page);
         test.skip(json.data.list.length === 0, "Không có dữ liệu");
@@ -1604,8 +1622,8 @@ test.describe("Agent > Agent Roles", () => {
         const [req] = await Promise.all([page.waitForRequest(isEdit), saveBtn(page).click()]);
         const body = bodyOf(req);
         expect(body).toMatchObject({ name: x.name, code: x.code, id: x.id, sasEntityId: x.entityId });
-        expect(Object.keys(body).sort()).toEqual(["code", "id", "name", "permissionIds", "sasEntityId"]);
-        expect([...body.permissionIds].sort(asc)).toEqual(checked.map((p) => p.id).sort(asc));
+        expect(Object.keys(body).sort()).toEqual(["capabilities", "code", "id", "name", "sasEntityId"]);
+        expect(capIds(body)).toEqual(checked.map((p) => p.id).sort());
         allowedWrites = [{ url: "role/edit", body }];
         await expect(page).toHaveURL(/\/agent\/roles$/);
         await expect(toasts(page).filter({ hasText: MSG.updated })).toBeVisible();
@@ -1627,7 +1645,7 @@ test.describe("Agent > Agent Roles", () => {
         const body = bodyOf(req);
         allowedWrites = [{ url: "role/edit", body }];
         expect(body).toMatchObject({ name: newName, code: x.code, id: x.id });
-        expect([...body.permissionIds].sort(asc)).toEqual(checked.slice(1).sort(asc));
+        expect(capIds(body)).toEqual(checked.slice(1).sort());
       });
 
       test("Server báo trùng Name / Code khi sửa (response GIẢ): toast Error, ở lại form", async ({ page }) => {
@@ -1766,7 +1784,7 @@ test.describe("Agent > Agent Roles", () => {
       const [req, res] = await Promise.all([page.waitForRequest(isEdit), page.waitForResponse(isEdit), saveBtn(page).click()]);
       const body = bodyOf(req);
       expect(body).toMatchObject({ id: qa.id, ...expected.fields });
-      if (expected.permissionIds) expect([...body.permissionIds].sort(asc)).toEqual([...expected.permissionIds].sort(asc));
+      if (expected.capIds) expect(capIds(body)).toEqual([...expected.capIds].sort());
       const json = await res.json();
       expect(json.status).toBe("success");
       expect(json.messageCode).toBe("EDIT_ROLE_SUCCESS");
@@ -1828,7 +1846,7 @@ test.describe("Agent > Agent Roles", () => {
       const code = `${QA_PREFIX}${ts}`;
       const picked = await fillValidForm(page, houses, { name, code, permId: flat[0].id, chain });
       const [req, res] = await Promise.all([page.waitForRequest(isCreate), page.waitForResponse(isCreate), saveBtn(page).click()]);
-      expect(bodyOf(req)).toEqual(createBody(picked, { name, code, permissionIds: [flat[0].id] }));
+      expect(bodyOf(req)).toEqual(createBody(picked, { name, code, ids: [flat[0].id] }));
       const json = await res.json();
       expect(json.status).toBe("success");
       expect(json.messageCode).toBe("CREATE_ROLE_SUCCESS");
@@ -1864,7 +1882,7 @@ test.describe("Agent > Agent Roles", () => {
         const checked = flatPerms(data.permissions).filter((p) => p.value).map((p) => p.id);
         await expect(nameInput(page)).toHaveValue(qa.name);
         await nameInput(page).fill(newName);
-        await saveUpdate(page, { fields: { name: newName, code: qa.code }, permissionIds: checked });
+        await saveUpdate(page, { fields: { name: newName, code: qa.code }, capIds: checked });
         await expect(toasts(page).filter({ hasText: MSG.updated })).toBeVisible();
 
         await settle(page);
@@ -1892,7 +1910,7 @@ test.describe("Agent > Agent Roles", () => {
       try {
         await permBox(page, free.id).click();
         await expect(permBox(page, free.id)).toBeChecked();
-        await saveUpdate(page, { fields: { name: qa.name, code: qa.code }, permissionIds: [...before, free.id] });
+        await saveUpdate(page, { fields: { name: qa.name, code: qa.code }, capIds: [...before, free.id] });
         added = true;
         await settle(page);
         await filterQa(page, qa.code);
@@ -1906,7 +1924,7 @@ test.describe("Agent > Agent Roles", () => {
           if (flatPerms(cur.permissions).find((p) => p.id === free.id)?.value) {
             await expect(allBoxes(page).first()).toBeVisible();
             await permBox(page, free.id).click();
-            await saveUpdate(page, { fields: { name: qa.name, code: qa.code }, permissionIds: before });
+            await saveUpdate(page, { fields: { name: qa.name, code: qa.code }, capIds: before });
           }
         }
       }
