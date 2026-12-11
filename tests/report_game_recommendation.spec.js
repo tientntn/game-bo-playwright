@@ -14,7 +14,7 @@
 // test KHÔNG bấm Download New để tránh xoá file cũ).
 // Không hard-code dữ liệu (game, house, agent...) - mọi giá trị đều lấy từ chính dòng đầu tiên của báo cáo.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, openDropdown, waitTableIdle } = require("./helpers/ui");
+const { filterEl, resetBtn, openDropdown, waitTableIdle, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 
 const URL = "/report/game-recommendation";
 
@@ -78,6 +78,18 @@ const isList = (r) => post(r) && reqOf(r).url().endsWith("/summary/game-recommen
 const isDetails = (r) => post(r) && reqOf(r).url().endsWith("/summary/game-recommendation/details");
 const isDownload = (r) => post(r) && reqOf(r).url().endsWith("/download");
 
+// API của bảng (danh sách + View Details) - dùng để chờ API yên hẳn giữa các thao tác
+const isTableApi = (r) => isList(r) || isDetails(r);
+
+// Chờ API của bảng yên hẳn (không còn request đang chạy, không có request mới trong ~0.6s) trước khi bắt request của thao tác kế tiếp.
+// Lý do: Search / sort / mở trang đôi khi gửi thêm 1 request list GIỐNG HỆT (~200ms sau); server chậm thì request thừa đó tới muộn và
+// bị page.waitForRequest của thao tác SAU bắt nhầm -> test thấy request mang filter / sort CŨ (vd sort Game Code mà request sortBy "date",
+// chọn Last 30 Days mà request là khoảng của Last 14 Days). Xem trackRequests / waitRequestsQuiet trong helpers/ui.js.
+async function waitTableApiQuiet(page) {
+  trackRequests(page, isTableApi);
+  await waitRequestsQuiet(page);
+}
+
 // Bảng chính (bảng đầu tiên); bảng tổng nằm bên dưới
 const mainTable = (page) => page.locator(".ant-table").first();
 const rows = (page) => mainTable(page).locator("tbody tr.ant-table-row");
@@ -104,6 +116,7 @@ async function openPage(page) {
   test.setTimeout(90000);
   const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
+  trackRequests(page, isTableApi); // theo dõi từ trước khi tải trang để bắt cả request thừa của lần load đầu
   await page.goto(URL);
   // Session hết hạn -> app chuyển về /login và không bao giờ gọi API: báo lỗi rõ ràng thay vì chờ timeout
   const redirectedToLogin = page
@@ -120,24 +133,27 @@ async function openPage(page) {
   await expect(page.locator(".NextGen-filter-bar")).toBeVisible();
 }
 
-// Bấm Search, trả về { body: request body, status, json: response body }
+// Response của đúng request req (null khi request bị huỷ / lỗi mạng -> báo lỗi rõ ràng)
+async function responseOf(req) {
+  const res = await req.response();
+  if (!res) throw new Error(`Request ${req.url()} không có response (bị huỷ hoặc lỗi mạng)`);
+  return res;
+}
+
+// Bấm Search, trả về { body: request body, status, json: response body } của CHÍNH request vừa gửi
 async function search(page) {
-  const [req, res] = await Promise.all([
-    page.waitForRequest(isList),
-    page.waitForResponse(isList),
-    searchBtn(page).click(),
-  ]);
+  await waitTableApiQuiet(page);
+  const [req] = await Promise.all([page.waitForRequest(isList), searchBtn(page).click()]);
+  const res = await responseOf(req);
   await waitTableIdle(page);
   return { body: JSON.parse(req.postData()), status: res.status(), json: await res.json() };
 }
 
 // Thực hiện 1 hành động làm bảng gọi lại API (đổi trang, sort...) rồi trả về request body
 async function reloadBy(page, action) {
-  const [req] = await Promise.all([
-    page.waitForRequest(isList),
-    page.waitForResponse(isList),
-    action(),
-  ]);
+  await waitTableApiQuiet(page);
+  const [req] = await Promise.all([page.waitForRequest(isList), action()]);
+  await responseOf(req);
   await waitTableIdle(page);
   return JSON.parse(req.postData());
 }

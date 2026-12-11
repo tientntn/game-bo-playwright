@@ -54,6 +54,8 @@ async function waitTableIdle(page) {
 
 // Khi filter vừa đổi, Search đôi khi gửi 2 request list GIỐNG HỆT nhau cách nhau ~200ms: chờ mạng yên sau mỗi lần gọi
 // để request thừa không bị nhầm là request của thao tác kế tiếp.
+// LƯU Ý (kiểm chứng 11/12/2026): trong SPA, waitForLoadState("networkidle") chỉ chờ 1 lần sau khi tải trang; các lần gọi sau trả về NGAY
+// kể cả khi đang có request chạy -> hàm này thực chất chỉ chờ spinner. Cần chờ request thừa thật sự thì dùng trackRequests + waitRequestsQuiet.
 async function settle(page) {
   await waitTableIdle(page);
   await page.waitForLoadState("networkidle").catch(() => {});
@@ -71,6 +73,41 @@ async function settleScoped(page) {
   await waitTableIdleScoped(page);
   await page.waitForLoadState("networkidle").catch(() => {});
   await waitTableIdleScoped(page);
+}
+
+// Theo dõi các request API của bảng (khớp `match`) để biết lúc nào API thật sự "yên".
+// Gọi 1 lần cho mỗi page, TRƯỚC khi tải trang (vd đầu openPage); gọi lại với cùng page thì giữ nguyên bộ theo dõi cũ.
+const requestTrackers = new WeakMap();
+function trackRequests(page, match) {
+  if (requestTrackers.has(page)) return;
+  const st = { inflight: new Set(), last: 0 };
+  const done = (r) => {
+    if (st.inflight.delete(r)) st.last = Date.now();
+  };
+  page.on("request", (r) => {
+    if (match(r)) {
+      st.inflight.add(r);
+      st.last = Date.now();
+    }
+  });
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  requestTrackers.set(page, st);
+}
+
+// Chờ tới khi không còn request nào (đã đăng ký bằng trackRequests) đang chạy VÀ không có request mới trong `quietMs`.
+// Dùng ngay TRƯỚC khi bắt request của thao tác kế tiếp (page.waitForRequest): request thừa của thao tác trước (Search đôi khi gửi
+// 2 request giống nhau, server chậm thì request thứ 2 về muộn) sẽ không bị bắt nhầm thành request của thao tác mới.
+async function waitRequestsQuiet(page, { quietMs = 600, timeout = 30000 } = {}) {
+  const st = requestTrackers.get(page);
+  if (!st) throw new Error("Chưa gọi trackRequests(page, match) trước khi tải trang");
+  await expect
+    .poll(() => st.inflight.size === 0 && Date.now() - st.last >= quietMs, {
+      message: `API của bảng vẫn còn request đang chạy sau ${timeout / 1000}s`,
+      intervals: [100],
+      timeout,
+    })
+    .toBe(true);
 }
 
 // Menu "..." của dòng: các mục BẮT BUỘC (required) phải có đủ và đúng thứ tự. Mục mới KHÔNG làm test fail, chỉ được ghi chú vào
@@ -93,5 +130,7 @@ module.exports = {
   settle,
   waitTableIdleScoped,
   settleScoped,
+  trackRequests,
+  waitRequestsQuiet,
   checkMenuItems,
 };
