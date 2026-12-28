@@ -23,6 +23,7 @@
 // tham chiếu khi tạo game (category, sub category, engine, currency + denom) lấy từ option / response API thật.
 const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle } = require("./helpers/ui");
+const { attachOtp, reserveOtp } = require("./helpers/otp");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
 const { buildStorageState } = require("./helpers/session");
 
@@ -592,6 +593,7 @@ test.describe("Games > Games", () => {
       }
       sessionStorage.setItem("__game_spec_cleared", "1");
     });
+    await attachOtp(page, ["download"]); // cho các test Export
     await openPage(page);
   });
 
@@ -1712,6 +1714,7 @@ test.describe("Games > Games", () => {
     //  - Đã có file cũ: hộp thoại "already exist in download history ... Download Now / Download New".
     //    KHÔNG bấm Download New (sẽ xoá file cũ trong Download History), chỉ kiểm tra rồi đóng.
     async function exportAndCheck(page) {
+      await reserveOtp(page); // Export cần mã OTP thật (môi trường không bật OTP: không làm gì)
       const [req] = await Promise.all([page.waitForRequest(isDownload), exportBtn(page).click()]);
       const body = JSON.parse(req.postData());
       const payload = JSON.parse(body.payload);

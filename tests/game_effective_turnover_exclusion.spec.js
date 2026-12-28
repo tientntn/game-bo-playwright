@@ -34,7 +34,7 @@ const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle, settle } = require("./helpers/ui");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
 const { buildStorageState } = require("./helpers/session");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 test.use({ viewport: { width: 1920, height: 1080 } });
 
@@ -1291,12 +1291,17 @@ test.describe("Games > Effective Turnover Exclusion", () => {
 
   // ===== 11. Export =====
   test.describe("Export", () => {
+    test.beforeEach(async ({ page }) => {
+      await attachOtp(page, ["download"]);
+    });
+
     // Bấm Export rồi kiểm tra kết quả. Trả về body của request /download (payload đã parse).
     // 2 kết quả hợp lệ tuỳ việc file cùng filter đã được export trước đó hay chưa:
     //  - Lần đầu: toast "Download is processing. Please check ID:xxx in download history"
     //  - Đã có file cũ: hộp thoại "already exist in download history ... Download Now / Download New".
     //    KHÔNG bấm Download New (sẽ xoá file cũ trong Download History), chỉ kiểm tra rồi đóng.
     async function exportAndCheck(page) {
+      await reserveOtp(page); // Export cần mã OTP thật (môi trường không bật OTP: không làm gì)
       const [req] = await Promise.all([page.waitForRequest(isDownload), exportBtn(page).click()]);
       const body = JSON.parse(req.postData());
       const payload = JSON.parse(body.payload);

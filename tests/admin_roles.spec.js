@@ -32,10 +32,10 @@
 //      * afterEach kiểm tra mọi request ghi chỉ nhắm vào role QA này (role/edit có id = id role QA; role/create chỉ với name / code của role QA).
 //  - Không hard-code dữ liệu: role / quyền đều lấy từ response list và dropdown.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
+const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -154,7 +154,7 @@ const toCaps = (ids) =>
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
-  test.setTimeout(90000);
+  test.setTimeout(Math.max(90000, test.info().timeout)); // không làm ngắn timeout đã nới (vd reserveOtp cộng thêm thời gian chờ mã)
   const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
   await page.goto(URL);
@@ -1335,6 +1335,9 @@ test.describe("Administration > Roles", () => {
     let qa; // { id, name, code } - role QA (code bắt đầu bằng QAAUTO)
     let other; // 1 role có sẵn của team (chỉ dùng tên / code của nó để thử SỬA trùng - server từ chối, không ghi gì)
 
+    // Các API ghi của nhóm này cần mã OTP thật: luôn bấm Save qua save() bên dưới
+    const OTP_WRITES = ["role/create", "role/edit"];
+
     // Lọc danh sách theo Code của role QA (bỏ qua bước chọn nếu filter đã được app ghi nhớ sau lần Search / quay về danh sách)
     // rồi Search. Trả về { body, json }
     async function filterQa(page, code) {
@@ -1365,9 +1368,25 @@ test.describe("Administration > Roles", () => {
       return openRowAction(page, 0, 1);
     }
 
+    // Bấm Save rồi trả về { req, res, backToList }. Save thành công thì app tự về danh sách, tải lại bảng và điền lại filter đã nhớ.
+    // Đã gặp trường hợp bấm Search ngay lúc này mà không có request list nào (không phải lần nào cũng bị) -> gọi backToList() để chờ bảng yên rồi mới thao tác tiếp.
+    async function save(page, isWrite) {
+      await reserveOtp(page);
+      const listLoaded = page.waitForResponse(isList);
+      listLoaded.catch(() => {}); // Save bị từ chối thì không có request list
+      const [req, res] = await Promise.all([page.waitForRequest(isWrite), page.waitForResponse(isWrite), saveBtn(page).click()]);
+      const backToList = async () => {
+        await expect(page).toHaveURL(/\/admin\/roles$/);
+        await listLoaded;
+        await waitRequestsQuiet(page);
+        await settle(page);
+      };
+      return { req, res, backToList };
+    }
+
     // Lưu form Update và kiểm tra request / response role/edit. Chỉ gửi lên đúng role QA
     async function saveUpdate(page, expected) {
-      const [req, res] = await Promise.all([page.waitForRequest(isEdit), page.waitForResponse(isEdit), saveBtn(page).click()]);
+      const { req, res, backToList } = await save(page, isEdit);
       const body = bodyOf(req);
       expect(body).toMatchObject(expected.fields);
       expect(String(body.id), "role/edit phải nhắm đúng role QA").toBe(String(qa.id)); // id gửi dạng chuỗi
@@ -1375,9 +1394,7 @@ test.describe("Administration > Roles", () => {
       const json = await res.json();
       expect(json.status, `response: ${JSON.stringify(json)}`).toBe("success");
       expect(json.messageCode).toBe("EDIT_ROLE_SUCCESS");
-      // Chờ app điều hướng xong về danh sách, tránh page.goto kế tiếp bị ERR_ABORTED giữa chừng
-      await expect(page).toHaveURL(/\/admin\/roles$/);
-      await settle(page);
+      await backToList();
       return body;
     }
 
@@ -1397,6 +1414,8 @@ test.describe("Administration > Roles", () => {
       const ctx = await browser.newContext({ storageState: buildStorageState(), viewport: VIEWPORT });
       const page = await ctx.newPage();
       try {
+        trackRequests(page, isList);
+        await attachOtp(page, OTP_WRITES);
         await page.addInitScript(() => {
           for (const k of Object.keys(localStorage)) if (/admin_roles_(filter|page_size)$/.test(k)) localStorage.removeItem(k);
         });
@@ -1407,6 +1426,8 @@ test.describe("Administration > Roles", () => {
     });
 
     test.beforeEach(async ({ page }) => {
+      trackRequests(page, isList);
+      await attachOtp(page, OTP_WRITES);
       await openPage(page);
     });
 
@@ -1432,13 +1453,12 @@ test.describe("Administration > Roles", () => {
       const name = `QA-AUTO-${ts}`;
       const code = `${QA_PREFIX}${ts}`;
       await fillValidForm(page, { name, code, permId: flat[0].id });
-      const [req, res] = await Promise.all([page.waitForRequest(isCreate), page.waitForResponse(isCreate), saveBtn(page).click()]);
+      const { req, res, backToList } = await save(page, isCreate);
       expect(bodyOf(req)).toEqual(createBody({ name, code, ids: [flat[0].id] }));
       const json = await res.json();
       expect(json.status, `response: ${JSON.stringify(json)}`).toBe("success");
       expect(json.messageCode).toBe("CREATE_ROLE_SUCCESS");
-      await expect(page).toHaveURL(/\/admin\/roles$/);
-      await settle(page);
+      await backToList();
       await expect(cellAt(page, 0, COL.code)).toHaveText(code);
       await expect(cellAt(page, 0, COL.name)).toHaveText(name);
       // id của role mới: dòng đầu của danh sách sort id giảm dần
@@ -1528,7 +1548,7 @@ test.describe("Administration > Roles", () => {
       const { perms } = await openCreate(page);
       const flat = flatPerms(perms);
       await fillValidForm(page, { name: qa.name, code: `${QA_PREFIX}DUP${Date.now()}`, permId: flat[0].id });
-      const [res] = await Promise.all([page.waitForResponse(isCreate), saveBtn(page).click()]);
+      const { res } = await save(page, isCreate);
       const json = await res.json();
       expect(json.status).toBe("fail");
       expect(json.messageCode).toBe("ROLE_NAME_EXIST");
@@ -1541,7 +1561,7 @@ test.describe("Administration > Roles", () => {
       const { perms } = await openCreate(page);
       const flat = flatPerms(perms);
       await fillValidForm(page, { name: `QA-AUTO-DUP-${Date.now()}`, code: qa.code, permId: flat[0].id });
-      const [res] = await Promise.all([page.waitForResponse(isCreate), saveBtn(page).click()]);
+      const { res } = await save(page, isCreate);
       const json = await res.json();
       expect(json.status).toBe("fail");
       expect(json.messageCode).toBe("ROLE_CODE_EXIST");
@@ -1557,7 +1577,7 @@ test.describe("Administration > Roles", () => {
       ]) {
         await openQaUpdate(page);
         await (field === "name" ? nameInput(page) : codeInput(page)).fill(value);
-        const [res] = await Promise.all([page.waitForResponse(isEdit), saveBtn(page).click()]);
+        const { res } = await save(page, isEdit);
         const json = await res.json();
         expect(json.status, field).toBe("fail");
         expect(json.messageCode, field).toBe(messageCode);

@@ -34,7 +34,7 @@ const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, waitTableIdle,
 const { buildStorageState } = require("./helpers/session");
 const { expectPersisted, expectRelations, evidenceIfWrong, pickIndexNotDefault, captureJson, captureFullList } = require("./helpers/persisted");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -1101,12 +1101,17 @@ test.describe("Master Agents > Master Agents (danh sách)", () => {
 
   // ===== 11. Export =====
   test.describe("Export", () => {
+    test.beforeEach(async ({ page }) => {
+      await attachOtp(page, ["download"]);
+    });
+
     // Bấm Export rồi kiểm tra kết quả. Trả về { body, payload } của request /download.
     // 2 kết quả hợp lệ tuỳ việc file cùng filter đã được export trước đó hay chưa:
     //  - Lần đầu: toast "Download is processing. Please check ID:xxx in download history"
     //  - Đã có file cũ: hộp thoại "already exist in download history ... Download Now / Download New".
     //    KHÔNG bấm Download New (sẽ xoá file cũ trong Download History), chỉ kiểm tra rồi đóng.
     async function exportAndCheck(page) {
+      await reserveOtp(page); // Export cần mã OTP thật (môi trường không bật OTP: không làm gì)
       const [req] = await Promise.all([page.waitForRequest(isDownload), exportBtn(page).click()]);
       const body = bodyOf(req);
       const processing = page.getByText(/Download is processing\. Please check ID:\d+ in download history/).first();

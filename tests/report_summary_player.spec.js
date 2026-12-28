@@ -11,6 +11,7 @@
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
 const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, openDropdown, waitTableIdle } = require("./helpers/ui");
+const { attachOtp, reserveOtp } = require("./helpers/otp");
 
 const URL = "/report/summary-player";
 const FREE_SPIN_TAB = "Free Spin or Buy Bonus";
@@ -256,6 +257,7 @@ async function ensureData(page, test, api = isSummary) {
 //  - Đã có file cũ: hộp thoại "already exist in download history ... Download Now / Download New".
 //    KHÔNG bấm Download New (sẽ xoá file cũ trong Download History), chỉ kiểm tra rồi đóng.
 async function exportAndCheck(page) {
+  await reserveOtp(page); // Export cần mã OTP thật (môi trường không bật OTP: không làm gì)
   const [req] = await Promise.all([page.waitForRequest(isDownload), exportBtn(page).click()]);
   const body = JSON.parse(req.postData());
   const payload = JSON.parse(body.payload);
@@ -283,6 +285,7 @@ test.describe("Report > Player Summary", () => {
   test.describe.configure({ timeout: 90_000 });
 
   test.beforeEach(async ({ page }) => {
+    await attachOtp(page, ["download"]); // cho các test Export
     await openPage(page);
   });
 

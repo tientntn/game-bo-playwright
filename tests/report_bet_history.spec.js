@@ -8,6 +8,7 @@
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
 const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, openDropdown, waitTableIdle } = require("./helpers/ui");
+const { attachOtp, reserveOtp } = require("./helpers/otp");
 
 const URL = "/report/bet-history";
 const SETTLED_API = "bet_history/settled";
@@ -225,6 +226,7 @@ async function clearDate(page, id) {
 // ---------------------------------------------------------------------------
 test.describe("Report > Bet History", () => {
   test.beforeEach(async ({ page }) => {
+    await attachOtp(page, ["download"]); // cho các test Export
     await openPage(page);
   });
 
@@ -946,6 +948,7 @@ test.describe("Report > Bet History", () => {
       await fillFilter(page, "playerName", "Player Name", player);
       await search(page);
 
+      await reserveOtp(page); // Export cần mã OTP thật (môi trường không bật OTP: không làm gì)
       const [req] = await Promise.all([
         page.waitForRequest((r) => r.url().endsWith("/download") && r.method() === "POST"),
         exportBtn(page).click(),
