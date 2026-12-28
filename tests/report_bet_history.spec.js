@@ -7,7 +7,7 @@
 // Không hard-code dữ liệu (player, game, round...) - mọi giá trị đều lấy từ chính dòng đầu tiên
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, openDropdown, waitTableIdle } = require("./helpers/ui");
+const { filterEl, resetBtn, openDropdown, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
 const URL = "/report/bet-history";
@@ -87,7 +87,9 @@ const columnPopover = (page) => page.locator(".NextGen-popover-manage-column");
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
-  const firstLoad = page.waitForResponse(isSettled);
+  const firstLoad = page.waitForResponse(isSettled, { timeout: REPORT_API_TIMEOUT });
+  firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
+  await waitOutReportLimit(page, (r) => isSettled(r) || isDetails(r));
   await page.goto(URL);
   if (page.url().includes("/login")) {
     throw new Error(
@@ -103,7 +105,7 @@ async function openPage(page) {
 async function search(page) {
   const [req, res] = await Promise.all([
     page.waitForRequest(isSettled),
-    page.waitForResponse(isSettled),
+    page.waitForResponse(isSettled, { timeout: REPORT_API_TIMEOUT }),
     searchBtn(page).click(),
   ]);
   await waitTableIdle(page);
@@ -114,7 +116,7 @@ async function search(page) {
 async function reloadBy(page, action) {
   const [req] = await Promise.all([
     page.waitForRequest(isSettled),
-    page.waitForResponse(isSettled),
+    page.waitForResponse(isSettled, { timeout: REPORT_API_TIMEOUT }),
     action(),
   ]);
   await waitTableIdle(page);
@@ -219,6 +221,8 @@ async function ensureData(page, test) {
 // Xoá giá trị Settled Time / Bet Time bằng nút (x) (chỉ hiện khi hover nên dùng force)
 async function clearDate(page, id) {
   await filterEl(page, id).locator('[aria-label="close-circle"]').click({ force: true });
+  // Đôi khi popup chọn ngày mở theo và che các ô bên dưới (vd Round ID): click ra ngoài (tiêu đề trang) để đóng
+  await pageTitle(page).click();
 }
 
 // ---------------------------------------------------------------------------
@@ -895,7 +899,7 @@ test.describe("Report > Bet History", () => {
 
       const [req, res] = await Promise.all([
         page.waitForRequest(isDetails),
-        page.waitForResponse(isDetails),
+        page.waitForResponse(isDetails, { timeout: REPORT_API_TIMEOUT }),
         rows(page).first().getByRole("button", { name: "View Details" }).click(),
       ]);
       expect(res.status()).toBe(200);
@@ -912,7 +916,7 @@ test.describe("Report > Bet History", () => {
     // thì thân modal rỗng (API vẫn trả 200) -> KHÔNG phải lỗi. Vì vậy test không cố định dòng đầu mà thử mỗi game 1 dòng
     // (100 dòng / trang) cho tới khi gặp dòng modal có nội dung; không có dòng nào thì skip.
     test("Modal hiển thị nội dung chi tiết của round (bản ghi có lịch sử chơi)", async ({ page }) => {
-      test.setTimeout(120000);
+      test.setTimeout(Math.max(120000, test.info().timeout));
       await ensureData(page, test);
       await page.locator(".ant-pagination-options .ant-select").click();
       await reloadBy(page, () =>
@@ -927,7 +931,10 @@ test.describe("Report > Bet History", () => {
       for (let i = 0; i < roundIds.length && tried.size < 8; i++) {
         if (tried.has(games[i])) continue;
         tried.add(games[i]);
-        await rows(page).nth(i).getByRole("button", { name: "View Details" }).click();
+        await Promise.all([
+          page.waitForResponse(isDetails, { timeout: REPORT_API_TIMEOUT }), // API có thể phải chờ tới lượt mới trả lời
+          rows(page).nth(i).getByRole("button", { name: "View Details" }).click(),
+        ]);
         const hasContent = await expect(body).not.toBeEmpty({ timeout: 4000 }).then(() => true, () => false);
         if (hasContent) {
           await expect(body).toContainText(roundIds[i]);

@@ -122,8 +122,9 @@ module.exports = defineConfig({
           origins: [
             {
               origin: `https://${boDomain}`,
-              // Bỏ sorter__*: cách sắp xếp đã lưu của từng màn hình (copy từ DevTools) làm trang không mở với sort mặc định
-              localStorage: sessionEntries.filter(({ name }) => !/^sorter__/i.test(name)),
+              // Bỏ sorter__*, *_filter, *_page_size: cách sắp xếp / filter / số dòng đã lưu của từng màn hình (copy từ DevTools)
+              // làm trang không mở với giá trị mặc định (giống DROP_KEYS trong tests/helpers/session.js)
+              localStorage: sessionEntries.filter(({ name }) => !/^sorter__|_filter$|_page_size$/i.test(name)),
             },
           ],
         },

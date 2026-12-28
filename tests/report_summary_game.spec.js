@@ -10,7 +10,7 @@
 // Không hard-code dữ liệu (game, currency...) - mọi giá trị đều lấy từ chính dòng đầu tiên
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, openDropdown, waitTableIdle, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
+const { filterEl, resetBtn, openDropdown, waitRequestsQuiet, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
 const URL = "/report/summary-game";
@@ -101,10 +101,7 @@ const isTableApi = (r) => isSummary(r) || isFreeSpin(r) || isSummation(r) || isF
 // Lý do: Search / sort / mở trang đôi khi gửi thêm 1 request list GIỐNG HỆT (~200ms sau); server chậm thì request thừa đó tới muộn và
 // bị page.waitForRequest của thao tác SAU bắt nhầm -> test thấy request mang filter / sort CŨ (vd sort Game Code mà request sortBy "date",
 // chọn Last 30 Days mà request là khoảng của Last 14 Days). Xem trackRequests / waitRequestsQuiet trong helpers/ui.js.
-async function waitTableApiQuiet(page) {
-  trackRequests(page, isTableApi);
-  await waitRequestsQuiet(page);
-}
+const waitTableApiQuiet = (page) => waitRequestsQuiet(page, { timeout: REPORT_API_TIMEOUT });
 
 // Bảng chính (bảng đầu tiên); 2 bảng Summation nằm bên dưới
 const mainTable = (page) => page.locator(".ant-table").first();
@@ -128,9 +125,9 @@ const filterTypeEl = (page) =>
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
-  const firstLoad = page.waitForResponse(isSummary);
+  const firstLoad = page.waitForResponse(isSummary, { timeout: REPORT_API_TIMEOUT });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
-  trackRequests(page, isTableApi); // theo dõi từ trước khi tải trang để bắt cả request thừa của lần load đầu
+  await waitOutReportLimit(page, isTableApi);
   await page.goto(URL);
   // Session hết hạn -> app chuyển về /login và không bao giờ gọi API: báo lỗi rõ ràng thay vì chờ timeout
   const redirectedToLogin = page
@@ -149,7 +146,7 @@ async function openPage(page) {
 
 // Chuyển sang tab Free Spin or Buy Bonus và chờ dữ liệu
 async function openFreeSpinTab(page) {
-  await Promise.all([page.waitForResponse(isFreeSpin), tab(page, FREE_SPIN_TAB).click()]);
+  await Promise.all([page.waitForResponse(isFreeSpin, { timeout: REPORT_API_TIMEOUT }), tab(page, FREE_SPIN_TAB).click()]);
   await waitTableIdle(page);
 }
 
@@ -970,7 +967,7 @@ test.describe("Report > Game Summary", () => {
         await select.click();
         await page.keyboard.type(currency);
         await Promise.all([
-          page.waitForResponse(isSummation),
+          page.waitForResponse(isSummation, { timeout: REPORT_API_TIMEOUT }),
           page
             .locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option")
             .filter({ hasText: exact(currency) })
@@ -1301,7 +1298,7 @@ test.describe("Report > Game Summary", () => {
     });
 
     test("Quay lại tab General hiển thị lại đúng cột của General", async ({ page }) => {
-      await Promise.all([page.waitForResponse(isSummary), tab(page, "General").click()]);
+      await Promise.all([page.waitForResponse(isSummary, { timeout: REPORT_API_TIMEOUT }), tab(page, "General").click()]);
       await waitTableIdle(page);
       await expect(tab(page, "General")).toHaveAttribute("aria-selected", "true");
       await expect(filterEl(page, "betTypes")).toBeHidden();

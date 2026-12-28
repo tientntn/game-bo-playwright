@@ -8,6 +8,10 @@
 // Màn hình cần hành vi khác (vd hộp thoại riêng, spinner riêng) thì khai báo hàm riêng với TÊN KHÁC hoặc không import tên đó.
 // Màn hình mà ô filter tìm phía server làm spinner chạy lâu dùng bản "Scoped":
 //   const { waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
+const crypto = require("crypto");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 
 // Phần tử bao 1 filter (theo id của input bên trong)
@@ -110,24 +114,81 @@ async function waitRequestsQuiet(page, { quietMs = 600, timeout = 30000 } = {}) 
     .toBe(true);
 }
 
+// ----- Xếp hàng khi bị giới hạn số lần gọi -----
+// Giới hạn tính chung cho mọi worker nên các worker phải chia nhau: nếu mỗi worker tự chờ rồi gửi lại thì có request bị giành mất lượt
+// liên tục tới quá 80 giây. Vì vậy sau khi server báo RATE_LIMIT_EXCEEDED, mọi request giữ chỗ lần lượt, mỗi lượt cách nhau 4,1 giây
+// (= 15 lần / 60 giây). Môi trường không giới hạn: không bao giờ phải xếp hàng.
+const TURN_MS = 4100;
+const QUEUE_KEEP_MS = 5 * 60 * 1000; // xếp hàng tiếp 5 phút kể từ lần bị giới hạn gần nhất
+const queueDir = () => {
+  const key = crypto.createHash("sha256").update(`${ORIGIN}|${process.env.API_USERNAME ?? ""}`).digest("hex").slice(0, 12);
+  const dir = path.join(os.tmpdir(), `bo-rate-${key}`);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
+const limitedFile = () => path.join(queueDir(), "limited");
+const markLimited = () => fs.writeFileSync(limitedFile(), "");
+function limitedRecently() {
+  try {
+    return Date.now() - fs.statSync(limitedFile()).mtimeMs < QUEUE_KEEP_MS;
+  } catch {
+    return false; // chưa từng bị giới hạn
+  }
+}
+// Giữ lượt sớm nhất còn trống, trả về số ms phải chờ (tạo file kiểu độc quyền nên 2 worker không giữ trùng)
+function takeTurn() {
+  const dir = queueDir();
+  const now = Math.floor(Date.now() / TURN_MS);
+  for (const f of fs.readdirSync(dir)) if (/^\d+$/.test(f) && Number(f) < now - 20) fs.rmSync(path.join(dir, f), { force: true });
+  for (let turn = now + 1; ; turn++) {
+    try {
+      fs.closeSync(fs.openSync(path.join(dir, String(turn)), "wx"));
+      return turn * TURN_MS - Date.now();
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+}
+
 // Dùng trong page.route thay cho route.continue() với API bị backend GIỚI HẠN số lần gọi (vd POST log trên dev: 15 lần / 60 giây).
-// Gặp RATE_LIMIT_EXCEEDED thì chờ đúng thời gian server yêu cầu (header Retry-After) rồi gửi lại; app chỉ thấy API trả lời chậm.
+// Gặp RATE_LIMIT_EXCEEDED thì xếp hàng chờ tới lượt rồi gửi lại (chỉ dùng cho API ĐỌC dữ liệu); app chỉ thấy API trả lời chậm.
 // Nếu để app nhận RATE_LIMIT_EXCEEDED thì bảng trống và app tự chặn nút Search ~10 giây -> test fail oan.
 // Quá maxWaitMs thì trả nguyên lỗi về cho app để test báo lỗi thật. maxWaitMs phải nhỏ hơn timeout của app (90 giây / request).
 async function continueWithinRateLimit(route, { maxWaitMs = 80000 } = {}) {
   const deadline = Date.now() + maxWaitMs;
   try {
     for (;;) {
-      const response = await route.fetch({ timeout: 90000 }); // mặc định 30 giây, server chậm sẽ làm test fail oan
+      if (limitedRecently()) await new Promise((resolve) => setTimeout(resolve, takeTurn()));
+      // timeout mặc định 30 giây, server chậm sẽ làm test fail oan; maxRetries: gửi lại khi mạng ngắt giữa chừng (ECONNRESET)
+      const response = await route.fetch({ timeout: 90000, maxRetries: 2 });
       const json = await response.json().catch(() => null);
-      const waitMs = (Number(response.headers()["retry-after"]) || 10) * 1000;
-      if (json?.messageCode !== "RATE_LIMIT_EXCEEDED" || Date.now() + waitMs > deadline) return await route.fulfill({ response });
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      if (json?.messageCode !== "RATE_LIMIT_EXCEEDED") return await route.fulfill({ response });
+      markLimited();
+      if (Date.now() > deadline) return await route.fulfill({ response });
     }
   } catch (e) {
     // Test đã kết thúc / trang đã đóng trong lúc đang chờ: không phải lỗi
     if (!/closed|test ended|disposed/i.test(e.message)) throw e;
   }
+}
+
+// API báo cáo và Audit Logs trên dev dùng CHUNG 1 giới hạn khoảng 15 lần / 60 giây (đo 28/12/2026 với summary/player, summary/game,
+// bet_history/settled, promotion-summary-report, summary/game-recommendation, log; đo bằng 1 tài khoản trên 1 máy nên chưa rõ tính theo
+// tài khoản hay IP). operator_request/list và alertreport/list không nằm trong giới hạn này. Bảng trống vì RATE_LIMIT_EXCEEDED thì test tưởng không có dữ liệu, và Search kế tiếp không gửi request.
+// Gọi trong openPage, TRƯỚC page.goto: request khớp `match` tự chờ hết giới hạn, và được theo dõi để waitReportIdle biết lúc nào trả lời xong.
+const REPORT_API_TIMEOUT = 120000; // dùng cho waitForResponse của các API này: tối đa 80 giây chờ giới hạn + thời gian server xử lý
+async function waitOutReportLimit(page, match) {
+  test.setTimeout(Math.max(test.info().timeout, 600000)); // nhiều worker chờ chung 1 giới hạn nên test nhiều lần Search có thể mất vài phút
+  if (requestTrackers.has(page)) return;
+  trackRequests(page, match);
+  await page.route(/boapi/, (route) => (match(route.request()) ? continueWithinRateLimit(route) : route.fallback()));
+}
+
+// Chờ các API đã đăng ký bằng waitOutReportLimit trả lời hết rồi chờ bảng render xong
+async function waitReportIdle(page) {
+  await page.waitForTimeout(400); // Search / Reset gửi request trễ ~300ms sau khi bấm
+  await waitRequestsQuiet(page, { timeout: REPORT_API_TIMEOUT });
+  await waitTableIdle(page);
 }
 
 // Menu "..." của dòng: các mục BẮT BUỘC (required) phải có đủ và đúng thứ tự. Mục mới KHÔNG làm test fail, chỉ được ghi chú vào
@@ -153,5 +214,8 @@ module.exports = {
   trackRequests,
   waitRequestsQuiet,
   continueWithinRateLimit,
+  REPORT_API_TIMEOUT,
+  waitOutReportLimit,
+  waitReportIdle,
   checkMenuItems,
 };
