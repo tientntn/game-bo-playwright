@@ -36,6 +36,7 @@
 const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -126,7 +127,7 @@ const QA_CODE_PREFIX = "QZ";
 
 // Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI (download = Export, download/delete = xoá)
 // (download/status là request app tự gọi định kỳ để cập nhật trạng thái Processing -> Completed)
-const READ = /\/(list|details|view|status)(\?|$)|\/dropdown\/|_dropdown(\?|$)/;
+const READ = /\/(list|details|view|status)(\?|$)|\/dropdown\/|_dropdown(\?|$)|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -382,6 +383,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
     return route.continue();
   });
@@ -392,6 +394,7 @@ async function blockWrites(page) {
 async function mockWrites(page, response) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) {
       return route.fulfill({
         status: 200,

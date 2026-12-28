@@ -26,6 +26,7 @@
 const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -64,7 +65,7 @@ const ROLLBACK_TAG = { NA: "tag-warning", Success: "tag-success", Failed: "tag-e
 
 // Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI. Màn hình này gọi: action-ack/list, action-ack/notify/list, timezone/list, user/details, alertreport/list ...
 // (cộng thêm geofencing/ip-restrict-list vì test điều hướng menu có ghé màn Geofencing; đây cũng là request đọc)
-const READ = /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|\/ip-restrict-list(\?|$)/;
+const READ = /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|\/ip-restrict-list(\?|$)|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -283,6 +284,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
     return route.continue();
   });

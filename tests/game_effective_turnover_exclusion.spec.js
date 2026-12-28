@@ -34,6 +34,7 @@ const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle, settle } = require("./helpers/ui");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
 const { buildStorageState } = require("./helpers/session");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 test.use({ viewport: { width: 1920, height: 1080 } });
 
@@ -49,7 +50,7 @@ const COL = { check: 0, name: 1, code: 2, category: 3, action: 4 };
 const SORTABLE = { "Game Name": "gameName" };
 
 // Request đọc dữ liệu (mọi POST còn lại coi là ghi)
-const READ = /\/(list|details|download|view|dropdown|validate_[a-z_]+)$|\/dropdown\//;
+const READ = /\/(list|details|download|view|dropdown|validate_[a-z_]+)$|\/dropdown\/|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -221,6 +222,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
     return route.continue();
   });

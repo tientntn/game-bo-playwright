@@ -208,7 +208,7 @@ async function ensureData(page, test) {
 function watchWrites(page) {
   const writes = [];
   // validate_name chỉ kiểm tra trùng tên (không lưu gì)
-  const READ = /\/(list|details|download|view|dropdown|validate_name)$|\/dropdown\/|\/user\/details$/;
+  const READ = /\/(list|details|download|view|dropdown|validate_name)$|\/dropdown\/|\/user\/details$|\/auth\/otp-policy(\?|$)/;
   page.on("request", (r) => {
     if (r.method() === "POST" && /boapi/.test(r.url()) && !READ.test(r.url())) writes.push(r.url());
   });

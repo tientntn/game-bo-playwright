@@ -37,6 +37,7 @@ const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdle, settle 
 const { randomUUID } = require("crypto");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
 const { buildStorageState } = require("./helpers/session");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -70,7 +71,7 @@ const revertedMsg = (agentName) => `${agentName} recommendation settings updated
 
 // Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI
 // (dropdown của màn hình này là report/master_agent_dropdown và report/agent_dropdown)
-const READ = /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)/;
+const READ = /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -254,6 +255,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
     return route.continue();
   });
@@ -264,6 +266,7 @@ async function blockWrites(page) {
 async function mockWrites(page, response) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) {
       return route.fulfill({
         status: 200,

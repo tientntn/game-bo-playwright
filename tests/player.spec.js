@@ -29,6 +29,7 @@
 const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -63,7 +64,7 @@ const defaultBody = () => ({ page: 1, pageSize: 10, sortBy: "id", sortDirection:
 const MSG = { noEntries: "There are no entries found" };
 
 // Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI (player/update-status, player/kick)
-const READ = /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)/;
+const READ = /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -276,6 +277,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
     return route.continue();
   });
@@ -286,6 +288,7 @@ async function blockWrites(page) {
 async function mockWrites(page, response) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) {
       return route.fulfill({
         status: 200,

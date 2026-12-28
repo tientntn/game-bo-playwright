@@ -284,7 +284,7 @@ const checkRow = (page, i) => rowAt(page, i).locator('input[type="checkbox"]').c
 function watchWrites(page) {
   const writes = [];
   const READ =
-    /\/(list|list\/v2|details|download|view|dropdown|by-currency-category)$|\/dropdown\/|\/validate\/|\/user\/details$/;
+    /\/(list|list\/v2|details|download|view|dropdown|by-currency-category)$|\/dropdown\/|\/validate\/|\/user\/details$|\/auth\/otp-policy(\?|$)/;
   page.on("request", (r) => {
     if (r.method() === "POST" && /boapi/.test(r.url()) && !READ.test(r.url())) writes.push(r.url());
   });

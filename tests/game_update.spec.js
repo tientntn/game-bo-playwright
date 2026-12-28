@@ -91,7 +91,7 @@ async function dropdownOptions(page, label) {
 function watchWrites(page) {
   const writes = [];
   const READ =
-    /\/(list|list\/v2|details|download|view|dropdown|by-currency-category)$|\/dropdown\/|\/user\/details$/;
+    /\/(list|list\/v2|details|download|view|dropdown|by-currency-category)$|\/dropdown\/|\/user\/details$|\/auth\/otp-policy(\?|$)/;
   page.on("request", (r) => {
     if (r.method() === "POST" && /boapi/.test(r.url()) && !READ.test(r.url())) writes.push(r.url());
   });

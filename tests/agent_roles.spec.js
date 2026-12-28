@@ -40,6 +40,7 @@ const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, selectedCount, waitTab
 const { buildStorageState } = require("./helpers/session");
 const { expectRelations, captureFullList, codeRef, bySasEntityId } = require("./helpers/persisted");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -84,7 +85,7 @@ const MSG = {
 
 // Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI (role/create, role/edit)
 const READ =
-  /\/(list|listhierarchy|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|dropdown_role_by_hierarchy(\?|$)/;
+  /\/(list|listhierarchy|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|dropdown_role_by_hierarchy(\?|$)|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -293,6 +294,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
     return route.continue();
   });
@@ -303,6 +305,7 @@ async function blockWrites(page) {
 async function mockWrites(page, response) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) {
       return route.fulfill({
         status: 200,

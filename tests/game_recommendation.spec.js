@@ -26,6 +26,7 @@ const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, bodyOf, waitTableIdle, settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 test.use({
   viewport: { width: 1920, height: 1080 },
@@ -51,7 +52,7 @@ const MSG = {
 };
 
 // Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI
-const READ = /\/(list|details|view|download)(\?|$)|\/dropdown\//;
+const READ = /\/(list|details|view|download)(\?|$)|\/dropdown\/|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -211,6 +212,7 @@ async function guardWrites(page, { block }) {
   if (block) {
     await page.route(/boapi/, (route) => {
       const r = route.request();
+      if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
       return r.method() === "POST" && !READ.test(r.url()) ? route.abort() : route.continue();
     });
   }

@@ -37,6 +37,7 @@ const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, waitTableIdle,
 const { buildStorageState } = require("./helpers/session");
 const { expectPersisted, expectRelations, evidenceIfWrong, pickIndexNotDefault, captureJson, captureFullList } = require("./helpers/persisted");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -76,7 +77,7 @@ const MSG = {
 // (validate/entityname, validate/entitycode chỉ kiểm tra trùng; masteragent/supportedcurrency, supportedcategories,
 //  compliance/jurisdictional-codes chỉ đọc)
 const READ =
-  /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|\/validate\/|\/supported(currency|categories)(\?|$)|\/jurisdictional-codes(\?|$)/;
+  /\/(list|details|download|view)(\?|$)|\/dropdown\/|_dropdown(\?|$)|\/validate\/|\/supported(currency|categories)(\?|$)|\/jurisdictional-codes(\?|$)|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -259,6 +260,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
     return route.continue();
   });
@@ -269,6 +271,7 @@ async function blockWrites(page) {
 async function mockWrites(page, response) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     if (r.method() === "POST" && !READ.test(r.url())) {
       return route.fulfill({
         status: 200,
