@@ -110,6 +110,26 @@ async function waitRequestsQuiet(page, { quietMs = 600, timeout = 30000 } = {}) 
     .toBe(true);
 }
 
+// Dùng trong page.route thay cho route.continue() với API bị backend GIỚI HẠN số lần gọi (vd POST log trên dev: 15 lần / 60 giây).
+// Gặp RATE_LIMIT_EXCEEDED thì chờ đúng thời gian server yêu cầu (header Retry-After) rồi gửi lại; app chỉ thấy API trả lời chậm.
+// Nếu để app nhận RATE_LIMIT_EXCEEDED thì bảng trống và app tự chặn nút Search ~10 giây -> test fail oan.
+// Quá maxWaitMs thì trả nguyên lỗi về cho app để test báo lỗi thật. maxWaitMs phải nhỏ hơn timeout của app (90 giây / request).
+async function continueWithinRateLimit(route, { maxWaitMs = 80000 } = {}) {
+  const deadline = Date.now() + maxWaitMs;
+  try {
+    for (;;) {
+      const response = await route.fetch({ timeout: 90000 }); // mặc định 30 giây, server chậm sẽ làm test fail oan
+      const json = await response.json().catch(() => null);
+      const waitMs = (Number(response.headers()["retry-after"]) || 10) * 1000;
+      if (json?.messageCode !== "RATE_LIMIT_EXCEEDED" || Date.now() + waitMs > deadline) return await route.fulfill({ response });
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+  } catch (e) {
+    // Test đã kết thúc / trang đã đóng trong lúc đang chờ: không phải lỗi
+    if (!/closed|test ended|disposed/i.test(e.message)) throw e;
+  }
+}
+
 // Menu "..." của dòng: các mục BẮT BUỘC (required) phải có đủ và đúng thứ tự. Mục mới KHÔNG làm test fail, chỉ được ghi chú vào
 // kết quả test (annotation "mục menu mới") để biết giao diện vừa thêm mục. Chỉ gọi bên trong test (dùng test.info()).
 function checkMenuItems(items, required, message) {
@@ -132,5 +152,6 @@ module.exports = {
   settleScoped,
   trackRequests,
   waitRequestsQuiet,
+  continueWithinRateLimit,
   checkMenuItems,
 };
