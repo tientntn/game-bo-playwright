@@ -14,7 +14,7 @@
 // test KHÔNG bấm Download New để tránh xoá file cũ).
 // Không hard-code dữ liệu (game, house, agent...) - mọi giá trị đều lấy từ chính dòng đầu tiên của báo cáo.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, openDropdown, waitTableIdle, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
+const { filterEl, resetBtn, openDropdown, waitRequestsQuiet, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
 const URL = "/report/game-recommendation";
@@ -86,10 +86,7 @@ const isTableApi = (r) => isList(r) || isDetails(r);
 // Lý do: Search / sort / mở trang đôi khi gửi thêm 1 request list GIỐNG HỆT (~200ms sau); server chậm thì request thừa đó tới muộn và
 // bị page.waitForRequest của thao tác SAU bắt nhầm -> test thấy request mang filter / sort CŨ (vd sort Game Code mà request sortBy "date",
 // chọn Last 30 Days mà request là khoảng của Last 14 Days). Xem trackRequests / waitRequestsQuiet trong helpers/ui.js.
-async function waitTableApiQuiet(page) {
-  trackRequests(page, isTableApi);
-  await waitRequestsQuiet(page);
-}
+const waitTableApiQuiet = (page) => waitRequestsQuiet(page, { timeout: REPORT_API_TIMEOUT });
 
 // Bảng chính (bảng đầu tiên); bảng tổng nằm bên dưới
 const mainTable = (page) => page.locator(".ant-table").first();
@@ -113,11 +110,9 @@ const dateRangeInput = (page) => page.locator("#datePeriod_dateRange");
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
-  // Truy vấn báo cáo trên dev đôi khi chậm -> cho 60s cho lần load đầu
-  test.setTimeout(90000);
-  const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
+  const firstLoad = page.waitForResponse(isList, { timeout: REPORT_API_TIMEOUT });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
-  trackRequests(page, isTableApi); // theo dõi từ trước khi tải trang để bắt cả request thừa của lần load đầu
+  await waitOutReportLimit(page, isTableApi);
   await page.goto(URL);
   // Session hết hạn -> app chuyển về /login và không bao giờ gọi API: báo lỗi rõ ràng thay vì chờ timeout
   const redirectedToLogin = page
@@ -327,7 +322,7 @@ async function exportAndCheck(page) {
 async function openDetails(page, index = 0) {
   const [req, res] = await Promise.all([
     page.waitForRequest(isDetails),
-    page.waitForResponse(isDetails),
+    page.waitForResponse(isDetails, { timeout: REPORT_API_TIMEOUT }),
     rows(page).nth(index).getByRole("button", { name: "View Details" }).click(),
   ]);
   await expect(modal(page)).toBeVisible();

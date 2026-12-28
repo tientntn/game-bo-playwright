@@ -13,7 +13,7 @@
 // Không hard-code dữ liệu (promo, game, currency...) - mọi giá trị đều lấy từ chính bảng
 // nên test không phụ thuộc vào data trên môi trường dev.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, openDropdown, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
+const { filterEl, resetBtn, openDropdown, waitRequestsQuiet, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
 const URL = "/report/summary-promotion";
@@ -84,10 +84,7 @@ const isTableApi = (r) => isList(r) || isPromo(r);
 // Lý do: Search / sort / mở trang đôi khi gửi thêm 1 request list GIỐNG HỆT (~200ms sau); server chậm thì request thừa đó tới muộn và
 // bị page.waitForRequest của thao tác SAU bắt nhầm -> test thấy request mang filter / sort CŨ (vd sort Game Code mà request sortBy "date",
 // chọn Last 30 Days mà request là khoảng của Last 14 Days). Xem trackRequests / waitRequestsQuiet trong helpers/ui.js.
-async function waitTableApiQuiet(page) {
-  trackRequests(page, isTableApi);
-  await waitRequestsQuiet(page);
-}
+const waitTableApiQuiet = (page) => waitRequestsQuiet(page, { timeout: REPORT_API_TIMEOUT });
 
 const mainTable = (page) => page.locator(".ant-table").first();
 const rows = (page) => mainTable(page).locator("tbody tr.ant-table-row");
@@ -103,18 +100,11 @@ const modal = (page) => page.locator(".ant-modal-content");
 
 const dateRangeInput = (page, id) => page.locator(`#${id}_dateRange`);
 
-// Chờ bảng render xong sau 1 lần gọi API (spinner của antd biến mất)
-async function waitTableIdle(page, timeout = 5000) {
-  await expect(page.locator(".ant-spin-spinning")).toHaveCount(0, { timeout });
-}
-
 // Mở màn hình và chờ lần load đầu tiên xong
 async function openPage(page) {
-  // Truy vấn báo cáo trên dev đôi khi chậm -> cho 60s cho lần load đầu
-  test.setTimeout(90000);
-  const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
+  const firstLoad = page.waitForResponse(isList, { timeout: REPORT_API_TIMEOUT });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
-  trackRequests(page, isTableApi); // theo dõi từ trước khi tải trang để bắt cả request thừa của lần load đầu
+  await waitOutReportLimit(page, isTableApi);
   await page.goto(URL);
   // Session hết hạn -> app chuyển về /login và không bao giờ gọi API: báo lỗi rõ ràng thay vì chờ timeout
   const redirectedToLogin = page
@@ -1077,25 +1067,26 @@ test.describe("Report > Promotion Summary", () => {
 
   // ===== 12. Màn hình con: Promotion Summary Report - Promo =====
   test.describe("Màn hình con (Total Invited Player / No of Participants)", () => {
-    // Mở danh sách chi tiết bằng cách bấm link ở dòng đầu tiên. API của màn hình này khá chậm -> chờ tối đa 60s
+    // Mở danh sách chi tiết bằng cách bấm link ở dòng đầu tiên. API của màn hình này khá chậm -> chờ tối đa REPORT_API_TIMEOUT
     async function openDrillDown(page, column) {
       const { json } = await search(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       const a = json.data.list[0];
-      const link = rows(page).first().locator("td a", {
+      // Tìm link theo đúng cột: 2 cột có thể cùng số (vd 1 và 1), tìm theo số sẽ bấm nhầm cột bên cạnh
+      const link = rows(page).first().locator("td").nth(COLUMNS.indexOf(column)).locator("a", {
         hasText: exact(String(column === "Total Invited Player" ? a.totalInvitedPlayer : a.noOfParticipants)),
       });
       const [req] = await Promise.all([
         page.waitForRequest(isPromo, { timeout: 60000 }),
-        page.waitForResponse(isPromo, { timeout: 60000 }),
-        link.first().click(),
+        page.waitForResponse(isPromo, { timeout: REPORT_API_TIMEOUT }),
+        link.click(),
       ]);
-      await waitTableIdle(page, 60000);
+      await waitTableIdle(page);
       return { a, body: JSON.parse(req.postData()) };
     }
 
     test("Link Total Invited Player trỏ đúng URL và mở danh sách toàn bộ player được mời", async ({ page }) => {
-      test.setTimeout(120000);
+      test.setTimeout(Math.max(120000, test.info().timeout));
       const { a, body } = await openDrillDown(page, "Total Invited Player");
 
       await expect(page).toHaveURL(new RegExp(`${PROMO_URL(a.promoId, 1, a.playerOption)}$`));
@@ -1127,7 +1118,7 @@ test.describe("Report > Promotion Summary", () => {
     });
 
     test("Link No of Participants trỏ đúng URL và chỉ liệt kê player đã tham gia", async ({ page }) => {
-      test.setTimeout(120000);
+      test.setTimeout(Math.max(120000, test.info().timeout));
       const { a, body } = await openDrillDown(page, "No of Participants");
 
       await expect(page).toHaveURL(new RegExp(`${PROMO_URL(a.promoId, 2, a.playerOption)}$`));
@@ -1141,7 +1132,7 @@ test.describe("Report > Promotion Summary", () => {
     });
 
     test("Nút Previous quay lại màn hình Promotion Summary", async ({ page }) => {
-      test.setTimeout(120000);
+      test.setTimeout(Math.max(120000, test.info().timeout));
       await openDrillDown(page, "No of Participants");
       await page.getByRole("button", { name: "Previous" }).click();
       await expect(page).toHaveURL(/\/report\/summary-promotion$/);
