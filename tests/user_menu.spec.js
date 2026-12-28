@@ -8,12 +8,12 @@
 // "Change Password", "Logout". Chỉ test 3 chức năng: đổi ngôn ngữ, Change Password, Logout (không test phần khác của màn hình).
 //
 // Quan sát khi khám phá:
-//  - Ngôn ngữ: đổi KHÔNG gọi API nào, chỉ ghi localStorage "DEV-appLang" = "en" | "zh" | "vi" (mặc định chưa có key = English); chữ trên menu / sidebar / hộp thoại /
+//  - Ngôn ngữ: đổi KHÔNG gọi API nào, chỉ ghi localStorage "appLang" (FE cũ: "DEV-appLang", xem LANG_KEYS) = "en" | "zh" | "vi" (mặc định chưa có key = English); chữ trên menu / sidebar / hộp thoại /
 //    màn hình khác đổi ngay (không cần reload); ghi nhớ sau reload; mọi request API sau đó gửi header "lang" = mã ngôn ngữ. <html lang> luôn là "en".
 //  - Change Password: hộp thoại "Edit Password Details" (Old Password #oldPassword / New Password #password / Confirm New Password #confirmPassword, nút Cancel / Save Changes),
 //    Save gọi POST user/change-password { oldPassword, newPassword, confirmPassword }. Thành công: toast Success, đóng hộp thoại, KHÔNG bị logout.
 //  - Logout: hộp thoại xác nhận "Log Out" (Cancel / Log out); xác nhận gọi POST auth/logout (body rỗng, kèm Bearer token), rồi xoá mọi key DEV-* và "region" khỏi localStorage
-//    (giữ device-unique-signature và các key sorter__*) và chuyển về /login. Không có cookie nào (token ở localStorage).
+//    (giữ appLang, device-unique-signature và các key sorter__*) và chuyển về /login. Không có cookie nào (token ở localStorage).
 //
 // AN TOÀN DỮ LIỆU / TÀI KHOẢN (rất quan trọng - tài khoản dùng chung của team, backend chỉ cho 1 session):
 //  - KHÔNG BAO GIỜ gửi request đổi mật khẩu hoặc logout THẬT tới server. beforeEach chặn mọi POST ghi tới API (route.abort); test nào cần bấm Save / Log out thì
@@ -26,11 +26,13 @@
 //  1. Sửa Old Password cho trùng New Password sau khi đã nhập: ô New Password không báo lỗi "same as old" (chỉ báo khi sửa chính ô New / Save).
 //  2. Toast lỗi của Change Password hiện messageCode ("QA_MOCK_FAIL") chứ không phải message của server.
 //  3. Logout: server trả fail vẫn xoá token và về /login; lỗi mạng thì ở lại trang với toast "TypeError: Failed to fetch".
-//  4. Logout xoá luôn ngôn ngữ đã chọn (DEV-appLang bị xoá) nên trang login quay về mặc định.
+//  4. FE cũ (key "<tiền tố>-appLang"): Logout xoá luôn ngôn ngữ đã chọn nên trang login quay về mặc định.
+//     FE mới (key "appLang", thấy trên dev 28/12/2026): Logout GIỮ ngôn ngữ đã chọn, trang login hiện theo ngôn ngữ đó (user xác nhận đúng thiết kế 28/12/2026).
 //  5. Mã ngôn ngữ không được đặt vào <html lang> (luôn "en").
 //  6. Khi ô New Password đang focus, khung "Password Requirements" che nút Cancel / Save Changes -> test bấm tiêu đề để bỏ focus trước.
 const { test, expect } = require("@playwright/test");
 const { buildStorageState, appStoragePrefix } = require("./helpers/session");
+const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 test.use({
   viewport: { width: 1920, height: 1080 },
@@ -41,11 +43,13 @@ test.use({
 // Màn hình nền để mở menu (nhẹ hơn Dashboard); menu user có ở mọi màn hình sau khi đăng nhập
 const BASE_PAGE = "/download-history";
 // Tiền tố key localStorage đổi theo môi trường (dev-bo: "DEV-", staging-bo: "STAGING-") nên KHÔNG gán cứng "DEV-" (xem appStoragePrefix trong helpers/session.js).
-// Tên test vẫn ghi "DEV-appLang" / "DEV-*" để giữ nguyên khoá lịch sử trong test-history/; ý nghĩa thực tế là "<tiền tố môi trường>-appLang" / "<tiền tố>-*".
+// Tên test vẫn ghi "DEV-appLang" / "DEV-*" để giữ nguyên khoá lịch sử trong test-history/; ý nghĩa thực tế là key ngôn ngữ (LANG_KEYS) / "<tiền tố>-*".
 const PREFIX = appStoragePrefix();
 const KEY_RE = new RegExp("^" + PREFIX + "-");
 const LOGIN_KEY_RE = new RegExp("^" + PREFIX + "-|^region$");
-const LANG_KEY = `${PREFIX}-appLang`;
+// Key lưu ngôn ngữ: FE mới (dev từ 12/2026) dùng chung 1 key "appLang" không có tiền tố; FE cũ (staging) dùng "<tiền tố>-appLang". Mỗi bản FE chỉ ghi 1 trong 2 key.
+const NEW_LANG_KEY = "appLang";
+const LANG_KEYS = [NEW_LANG_KEY, `${PREFIX}-appLang`];
 
 // Chuỗi hiển thị theo từng ngôn ngữ (đọc từ màn hình thật; tên ngôn ngữ trong submenu luôn giữ nguyên ở mọi ngôn ngữ)
 const LANGS = [
@@ -127,7 +131,7 @@ const FAKE_NEW = "QaFakeNew#5678";
 
 // Request đọc dữ liệu - mọi POST tới boapi còn lại coi là GHI (user/change-password, auth/logout...)
 // (download/status là request app tự gọi định kỳ để cập nhật trạng thái Download History -> không phải request ghi)
-const READ = /\/(list|details|download|view|summary|status)(\?|$)|\/dropdown|ggr-trend|top-/;
+const READ = /\/(list|details|download|view|summary|status)(\?|$)|\/dropdown|ggr-trend|top-|\/auth\/otp-policy(\?|$)/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -178,7 +182,10 @@ const logoutDialog = (page) => page.locator(".ant-modal").filter({ has: page.loc
 const logoutCancel = (page) => logoutDialog(page).locator(".ant-modal-footer .ant-btn-default");
 const logoutConfirm = (page) => logoutDialog(page).locator(".ant-modal-footer .ant-btn-primary");
 
-const storedLang = (page) => page.evaluate((k) => localStorage.getItem(k), LANG_KEY);
+const storedLang = (page) => page.evaluate((keys) => keys.map((k) => localStorage.getItem(k)).find((v) => v !== null) ?? null, LANG_KEYS);
+// Đặt lại English thẳng trong localStorage (chỉ sửa key ngôn ngữ đang có)
+const storeEnglish = (page) =>
+  page.evaluate((keys) => keys.filter((k) => localStorage.getItem(k) !== null).forEach((k) => localStorage.setItem(k, "en")), LANG_KEYS);
 // Bỏ key iconify* (cache icon do thư viện icon tự ghi thêm khi render, không liên quan đăng nhập)
 const localKeys = (page) => page.evaluate(() => Object.keys(localStorage).filter((k) => !/^iconify/i.test(k)));
 const sidebarLines = async (page) =>
@@ -209,6 +216,7 @@ function watchWrites(page) {
 async function blockWrites(page) {
   await page.route(/royaledge\.io/, (route) => {
     const r = route.request();
+    if (isOtpPolicy(r)) return fulfillEmptyOtpPolicy(route);
     const isPost = r.method() === "POST";
     if (isPost && /boapi/.test(r.url()) && !READ.test(r.url())) return route.abort();
     if (isPost && !/boapi|cdn-cgi/.test(r.url())) return route.abort();
@@ -245,10 +253,10 @@ async function openPage(page) {
   if (json.status !== "success") throw new Error(`${SESSION_MSG} (user/details: ${json.messageCode})`);
   await expect(profileBtn(page)).toBeVisible();
   await page.waitForLoadState("networkidle").catch(() => {});
-  // Mặc định test chạy ở English: nếu session.txt có sẵn DEV-appLang khác "en" thì đặt lại rồi nạp lại trang
+  // Mặc định test chạy ở English: nếu session.txt có sẵn key ngôn ngữ khác "en" thì đặt lại rồi nạp lại trang
   const stored = await storedLang(page);
   if (stored && stored !== "en") {
-    await page.evaluate((k) => localStorage.setItem(k, "en"), LANG_KEY);
+    await storeEnglish(page);
     const again = page.waitForResponse(isDetails, { timeout: 60000 });
     await page.reload();
     json = await (await again).json();
@@ -318,7 +326,7 @@ async function restoreEnglish(page) {
     if (code && code !== "en") await selectLanguage(page, "en");
   } catch (e) {
     // Dự phòng: ít nhất đưa localStorage của context về en
-    await page.evaluate((k) => localStorage.setItem(k, "en"), LANG_KEY).catch(() => {});
+    await storeEnglish(page).catch(() => {});
   }
 }
 
@@ -567,7 +575,7 @@ test.describe("Đổi ngôn ngữ (Languages)", () => {
     try {
       await selectLanguage(page, "zh");
       await expectLanguage(page, ZH);
-      await page.evaluate((k) => localStorage.removeItem(k), LANG_KEY);
+      await page.evaluate((keys) => keys.forEach((k) => localStorage.removeItem(k)), LANG_KEYS);
       const details = page.waitForResponse(isDetails);
       await page.reload();
       await details;
@@ -594,12 +602,12 @@ test.describe("Đổi ngôn ngữ (Languages)", () => {
 
   test("Đổi ngôn ngữ không làm mất đăng nhập: token trong localStorage còn nguyên, không bị chuyển về /login", async ({ page }) => {
     await openPage(page);
-    const before = (await localKeys(page)).filter((k) => KEY_RE.test(k) && k !== LANG_KEY).sort();
+    const before = (await localKeys(page)).filter((k) => KEY_RE.test(k) && !LANG_KEYS.includes(k)).sort();
     expect(before.length).toBeGreaterThan(0);
     try {
       await selectLanguage(page, "vi");
       await expectLanguage(page, VI);
-      const after = (await localKeys(page)).filter((k) => KEY_RE.test(k) && k !== LANG_KEY).sort();
+      const after = (await localKeys(page)).filter((k) => KEY_RE.test(k) && !LANG_KEYS.includes(k)).sort();
       expect(after).toEqual(before);
       expect(page.url()).not.toMatch(/\/login/);
     } finally {
@@ -1137,23 +1145,24 @@ test.describe("Logout - xác nhận (response GIẢ)", () => {
     await expect(logoutDialog(page)).toBeVisible();
   });
 
-  test("Logout khi đang dùng 中文: hộp thoại dịch, logout vẫn về /login; ngôn ngữ đã chọn (DEV-appLang) bị xoá theo - đúng thiết kế (đã được user xác nhận)", async ({ page }) => {
+  test("Logout khi đang dùng 中文: hộp thoại dịch, logout vẫn về /login; ngôn ngữ đã chọn được giữ lại (key appLang; FE cũ dùng key có tiền tố thì bị xoá theo) - đúng thiết kế (đã được user xác nhận)", async ({ page }) => {
     await openPage(page);
     allowedWrites.push("auth/logout");
     await mockWrite(page, "/auth/logout", FAKE_SUCCESS);
     try {
       await selectLanguage(page, "zh");
       await expectLanguage(page, ZH);
-      expect(await localKeys(page)).toContain(LANG_KEY);
+      const langKey = (await localKeys(page)).find((k) => LANG_KEYS.includes(k));
+      expect(langKey, "phải có key lưu ngôn ngữ").toBeTruthy();
       await openLogoutDialog(page);
       await Promise.all([page.waitForRequest(isLogout), logoutConfirm(page).click()]);
       await page.waitForURL(/\/login/);
-      // Ghi nhận hành vi HIỆN TẠI: mọi key DEV-* kể cả DEV-appLang bị xoá
+      // Mọi key có tiền tố (DEV-*) bị xoá, gồm cả key ngôn ngữ của FE cũ; key "appLang" của FE mới được giữ nguyên
       await expect.poll(async () => (await localKeys(page)).filter((k) => KEY_RE.test(k))).toEqual([]);
-      expect(await localKeys(page)).not.toContain(LANG_KEY);
+      expect(await storedLang(page), `key ${langKey} sau khi logout`).toBe(langKey === NEW_LANG_KEY ? "zh" : null);
     } finally {
       // Đã ở /login với localStorage của context riêng của test này: không cần (và không thể) khôi phục bằng menu
-      await page.evaluate((k) => localStorage.setItem(k, "en"), LANG_KEY).catch(() => {});
+      await storeEnglish(page).catch(() => {});
     }
   });
 });
