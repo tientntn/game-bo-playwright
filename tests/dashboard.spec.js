@@ -44,7 +44,7 @@
 // Cách đọc dữ liệu chart: chart vẽ bằng canvas nên không đọc được từ DOM. Test lấy instance Chart.js (react-chartjs-2 giữ trong
 // hook ref của React) và đọc chart.data - đúng dữ liệu mà chart đang vẽ.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, openDropdown, waitTableIdle } = require("./helpers/ui");
+const { filterEl, resetBtn, openDropdown, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 
 // buildStorageState bỏ các key filter / page size / sorter đã lưu trong session.txt -> mỗi test luôn mở với filter mặc định
@@ -52,7 +52,9 @@ test.use({ storageState: buildStorageState(), viewport: { width: 1920, height: 1
 // Mặc định mỗi test 120s (thay vì 30s của config): thời gian khởi động browser / fixture cũng tính vào timeout, nên khi máy hoặc
 // server dev đang tải nặng (vd chạy UI mode cùng lúc) test sẽ báo "Test timeout of 30000ms exceeded" trước khi kịp chạy dòng đầu tiên.
 // Các test dài vẫn tự đặt timeout riêng bằng test.setTimeout() trong thân test.
-test.describe.configure({ timeout: 120000 });
+// mode "default": cả file chạy lần lượt trong 1 worker. Các API của file này dùng chung 1 giới hạn khoảng 15 lần / 60 giây (xem waitOutReportLimit),
+// chạy song song không nhanh hơn mà các test còn giành lượt của nhau, và số liệu chart / Game Summary bị đọc cách nhau quá lâu.
+test.describe.configure({ mode: "default", timeout: 120000 });
 
 const DASHBOARD_URL = "/";
 const SUMMARY_URL = "/report/summary-game";
@@ -80,6 +82,9 @@ const isGgrTrend = (r) => post(r) && r.url().endsWith("/dashboard/ggr-trend");
 const isSummary = (r) => post(r) && r.url().endsWith("/summary/game");
 const isSummation = (r) => post(r) && r.url().endsWith("/summary/game/currency-summation");
 const isAlertSummary = (r) => post(r) && r.url().endsWith("/alertreport/summary");
+// Các API bị server giới hạn số lần gọi: gặp RATE_LIMIT_EXCEEDED thì tự chờ tới lượt rồi gửi lại
+const isLimited = (r) => [isTopGames, isTopCurrencies, isGgrTrend, isSummary, isSummation, isAlertSummary].some((match) => match(r));
+const waitLimited = (page, match) => page.waitForResponse(match, { timeout: REPORT_API_TIMEOUT });
 // Chuông thông báo ở header cũng gọi /alertreport/list (filters rỗng) nên phân biệt bằng timezoneId của Alert Report
 const hasTimezone = (r) => ((typeof r.request === "function" ? r.request() : r).postData() || "").includes('"timezoneId"');
 const isAlertList = (r) => post(r) && r.url().endsWith("/alertreport/list") && hasTimezone(r);
@@ -109,6 +114,7 @@ const REDIRECT_MESSAGE =
 // Chờ response đầu tiên của trang; nếu bị chuyển về /login thì báo lỗi rõ ràng thay vì chờ timeout
 async function gotoAndWait(page, url, firstLoad) {
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
+  await waitOutReportLimit(page, isLimited);
   await page.goto(url);
   const redirectedToLogin = page
     .waitForURL(/\/login/, { timeout: 20000 })
@@ -123,12 +129,13 @@ async function gotoAndWait(page, url, firstLoad) {
 // ---------------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------------
-// Mở Dashboard, chờ 3 API chart. Trả về { topGames, ggrTrend, topCurrencies } = { body, json } của lần load đầu.
+// Mở Dashboard, chờ 3 API chart. Trả về { topGames, ggrTrend, topCurrencies } = { body, json } của lần load đầu,
+// kèm currency đang chọn sẵn của 2 dropdown (gamesCurrency, trendCurrency).
 async function openDashboard(page) {
   // Backend thỉnh thoảng trả lỗi (UI hiện toast "Something went wrong", chart trống): báo rõ API nào lỗi thay vì
   // để test chết với "Cannot read properties of undefined (reading 'map')"
   const wait = (name, api) =>
-    page.waitForResponse(api).then(async (res) => {
+    waitLimited(page, api).then(async (res) => {
       const json = await res.json().catch(() => null);
       if (!res.ok() || !json || json.status !== "success" || !Array.isArray(json.data)) {
         throw new Error(
@@ -143,13 +150,17 @@ async function openDashboard(page) {
   for (const p of [topGames, ggrTrend, topCurrencies]) p.catch(() => {});
 
   await gotoAndWait(page, DASHBOARD_URL, Promise.all([topGames, ggrTrend, topCurrencies]));
-  await expect(page.locator(".ant-spin-spinning")).toHaveCount(0);
+  await waitReportIdle(page);
   await expect(page.locator("canvas")).toHaveCount(3);
   // Chờ cả 3 chart được vẽ (có instance Chart.js)
   for (const i of [0, 1, 2]) {
     await expect.poll(() => readChart(page, i), { message: `Chưa đọc được chart #${i}` }).not.toBeNull();
   }
-  return { topGames: await topGames, ggrTrend: await ggrTrend, topCurrencies: await topCurrencies };
+  // Currency đang chọn sẵn lúc mở trang (metric chọn sẵn luôn là Bet Count) - xem pickDash
+  const [gamesCurrency, trendCurrency] = await Promise.all(
+    [1, 2].map((i) => dashSelect(page, i).locator(".ant-select-selection-item").getAttribute("title")),
+  );
+  return { topGames: await topGames, ggrTrend: await ggrTrend, topCurrencies: await topCurrencies, gamesCurrency, trendCurrency };
 }
 
 // Khối ALERTS: thứ tự hiển thị trên Dashboard và tên mức trong response API
@@ -165,11 +176,12 @@ const alertNumber = (page, label) => alertLabel(page, label).locator("xpath=../.
 
 // Mở Dashboard và chờ API alertreport/summary. Trả về { body, json } của API đó.
 async function openDashboardAlerts(page) {
-  const summary = page.waitForResponse(isAlertSummary).then(async (res) => ({
+  const summary = waitLimited(page, isAlertSummary).then(async (res) => ({
     body: JSON.parse(res.request().postData() || "{}"),
     json: await res.json(),
   }));
   await gotoAndWait(page, DASHBOARD_URL, summary);
+  await waitReportIdle(page);
   await expect(alertsBlock(page)).toBeVisible();
   return summary;
 }
@@ -227,16 +239,27 @@ const optionsOpen = (page) =>
 
 // Chọn option của dropdown trên Dashboard. Trả về { body, json } của API vừa gọi,
 // hoặc null nếu option đã được chọn sẵn (khi đó không có request nào).
-async function pickDash(page, index, title, api) {
+//
+// `initial`: chỉ truyền khi tổ hợp sắp chọn TRÙNG với lần load đầu của trang (vd quay lại USD + Bet Count) = { body, json } của lần load đó.
+// App giữ dữ liệu đã tải trong 60 giây (RTK Query, keepUnusedDataFor mặc định): quay lại trong 60 giây thì chart hiện lại dữ liệu cũ và KHÔNG gửi
+// request, quá 60 giây thì gửi lại -> cả 2 đều đúng. Mọi tổ hợp khác bắt buộc phải có request.
+async function pickDash(page, index, title, api, initial = null) {
   const select = dashSelect(page, index);
   if ((await select.locator(".ant-select-selection-item").getAttribute("title")) === title) return null;
   await select.click();
   await page.keyboard.type(title); // dropdown currency có ô tìm kiếm; dropdown metric thì bỏ qua
-  const [req, res] = await Promise.all([
-    page.waitForRequest(api),
-    page.waitForResponse(api),
+  const [req] = await Promise.all([
+    page.waitForRequest(api, { timeout: initial ? 5000 : 30000 }).catch((e) => {
+      if (initial) return null;
+      throw e;
+    }),
     optionsOpen(page).filter({ hasText: exact(title) }).first().click(),
   ]);
+  if (!req) {
+    await expect(select.locator(".ant-select-selection-item")).toHaveAttribute("title", title);
+    return initial;
+  }
+  const res = await req.response(); // có thể lâu vì đang chờ hết giới hạn số lần gọi API
   return { body: JSON.parse(req.postData()), json: await res.json() };
 }
 
@@ -262,12 +285,14 @@ async function collectTopGames(page, dash, code, state) {
     };
   };
 
+  // Tổ hợp trùng với lần load đầu của trang: app có thể không gửi lại request
+  const initialOf = (metric) => (code === dash.gamesCurrency && metric === METRICS[0] ? dash.topGames : null);
   const start = state.metric;
   // Đổi currency: request mang metric đang chọn. Nếu currency đã được chọn sẵn từ đầu (USD, Bet Count) thì không có request -> dùng lần load đầu.
-  await record(start, (await pickDash(page, 1, code, isTopGames)) ?? dash.topGames);
+  await record(start, (await pickDash(page, 1, code, isTopGames, initialOf(start))) ?? dash.topGames);
   for (const metric of METRICS) {
     if (metric === start) continue;
-    await record(metric, await pickDash(page, 0, metric.name, isTopGames));
+    await record(metric, await pickDash(page, 0, metric.name, isTopGames, initialOf(metric)));
     state.metric = metric;
   }
   return results;
@@ -275,7 +300,7 @@ async function collectTopGames(page, dash, code, state) {
 
 // GGR line chart của 1 currency: chọn currency, chờ chart khớp response. Trả về { body, json, title, labels, values }
 async function collectTrend(page, dash, code) {
-  const res = (await pickDash(page, 2, code, isGgrTrend)) ?? dash.ggrTrend;
+  const res = (await pickDash(page, 2, code, isGgrTrend, code === dash.trendCurrency ? dash.ggrTrend : null)) ?? dash.ggrTrend;
   const trend = res.json.data;
   await expectChartData(page, 2, trend.map((t) => t.betDate), trend.map((t) => t.ggr), `GGR ${code}`);
   const c = await readChart(page, 2);
@@ -292,8 +317,8 @@ const summationTable = (page) =>
   page.locator(".ant-table").filter({ hasText: "Summation By Currency" });
 
 async function openGameSummary(page) {
-  await gotoAndWait(page, SUMMARY_URL, page.waitForResponse(isSummary));
-  await waitTableIdle(page);
+  await gotoAndWait(page, SUMMARY_URL, waitLimited(page, isSummary));
+  await waitReportIdle(page);
   await expect(page.locator(".NextGen-filter-bar")).toBeVisible();
 }
 
@@ -302,7 +327,7 @@ async function resetGameSummary(page) {
   const afterReset = page.waitForRequest(isSummary, { timeout: 5000 }).catch(() => null);
   await resetBtn(page).click();
   await afterReset;
-  await waitTableIdle(page);
+  await waitReportIdle(page);
 }
 
 // Chọn option (không phân biệt hoa/thường) của filter dạng dropdown rồi đóng dropdown
@@ -326,11 +351,11 @@ async function pickDatePreset(page, preset) {
 async function search(page) {
   const [req, res, summationRes] = await Promise.all([
     page.waitForRequest(isSummary),
-    page.waitForResponse(isSummary),
-    page.waitForResponse(isSummation),
+    waitLimited(page, isSummary),
+    waitLimited(page, isSummation),
     searchBtn(page).click(),
   ]);
-  await waitTableIdle(page);
+  await waitReportIdle(page);
   expect(res.status()).toBe(200);
   return {
     body: JSON.parse(req.postData()),
@@ -360,21 +385,21 @@ async function fetchAllRows(page, first) {
   if (first.body.pageSize < 200) {
     await page.locator(".ant-pagination-options .ant-select").click();
     const [res] = await Promise.all([
-      page.waitForResponse(isSummary),
+      waitLimited(page, isSummary),
       optionsOpen(page).filter({ hasText: "200 / page" }).click(),
     ]);
     rows = [...(await res.json()).data.list];
   }
   while (rows.length < total) {
     const [next] = await Promise.all([
-      page.waitForResponse(isSummary),
+      waitLimited(page, isSummary),
       page.locator(".ant-pagination-next").click(),
     ]);
     const list = (await next.json()).data.list;
     expect(list.length, "trang tiếp theo trống nhưng chưa đủ dòng").toBeGreaterThan(0);
     rows.push(...list);
   }
-  await waitTableIdle(page);
+  await waitReportIdle(page);
   expect(rows).toHaveLength(total);
   return rows;
 }
@@ -736,9 +761,12 @@ test.describe("Dashboard - ALERTS (Info / Warning / Critical)", () => {
     const { json } = await openDashboardAlerts(page);
     expect(json.status).toBe("success");
 
-    // API trả đủ 3 mức, mỗi mức là số nguyên không âm (thứ tự trong response không cố định: CRITICAL, INFO, WARNING)
+    // Mỗi mức là số nguyên không âm (thứ tự trong response không cố định: CRITICAL, INFO, WARNING)
     const byLevel = Object.fromEntries(json.data.map((d) => [d.severity, d.quantity]));
-    expect(Object.keys(byLevel).sort(), "response phải có đủ 3 mức").toEqual(["CRITICAL", "INFO", "WARNING"]);
+    // Mức nào đang không có cảnh báo thì API KHÔNG trả về mức đó (29/12/2026: chỉ có CRITICAL và INFO) -> số trên màn hình phải là 0
+    const known = ALERT_LEVELS.map((l) => l.api);
+    expect(Object.keys(byLevel).filter((k) => !known.includes(k)), "response có mức lạ (ngoài INFO / WARNING / CRITICAL)").toEqual([]);
+    expect(json.data.length, "response không được lặp mức").toBe(Object.keys(byLevel).length);
     for (const [severity, quantity] of Object.entries(byLevel)) {
       expect(Number.isInteger(quantity) && quantity >= 0, `${severity}: ${quantity}`).toBe(true);
     }
@@ -753,7 +781,7 @@ test.describe("Dashboard - ALERTS (Info / Warning / Critical)", () => {
 
     // Con số hiển thị = quantity của API (số nguyên, không có dấu phân cách hàng nghìn)
     for (const { label, api } of ALERT_LEVELS) {
-      await expect(alertNumber(page, label), `số của ${label}`).toHaveText(String(byLevel[api]));
+      await expect(alertNumber(page, label), `số của ${label}`).toHaveText(String(byLevel[api] ?? 0));
     }
   });
 

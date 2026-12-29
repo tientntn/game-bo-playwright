@@ -1477,6 +1477,9 @@ test.describe("Houses > Create House (ghi dữ liệu thật)", () => {
   test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
   test.describe.configure({ mode: "serial" });
 
+  // Các API ghi thật của nhóm này. API nào môi trường yêu cầu OTP thì reserveOtp giữ 1 mã trước khi bấm; không yêu cầu thì không làm gì
+  const OTP_WRITES = ["house/create", "house/update-status"];
+
   let writes;
   let created; // { id, name, code } của house QA-AUTO đã tạo
 
@@ -1489,6 +1492,7 @@ test.describe("Houses > Create House (ghi dữ liệu thật)", () => {
       sessionStorage.setItem("__house_entity_spec_cleared", "1");
     });
     writes = watchWrites(page);
+    await attachOtp(page, OTP_WRITES);
   });
 
   // Mọi request ghi chỉ được là house/create của house QA-AUTO hoặc house/update-status nhắm đúng house QA-AUTO vừa tạo
@@ -1506,10 +1510,12 @@ test.describe("Houses > Create House (ghi dữ liệu thật)", () => {
 
   // Dọn: nếu house QA-AUTO còn Active thì Deactivate bằng UI (màn hình không có Delete)
   test.afterAll(async ({ browser }) => {
+    test.setTimeout(120000);
     if (!created) return;
     const ctx = await browser.newContext({ viewport: VIEWPORT, storageState: buildStorageState() });
     const page = await ctx.newPage();
     try {
+      await attachOtp(page, OTP_WRITES);
       const first = page.waitForResponse(isList, { timeout: 60000 });
       await page.goto(URL);
       const json = await (await first).json();
@@ -1517,10 +1523,14 @@ test.describe("Houses > Create House (ghi dữ liệu thật)", () => {
       if (x && x.status === 1) {
         await openRowMenu(page, json.data.list.indexOf(x));
         await menuItems(page).filter({ hasText: exact("Deactivate") }).click();
-        await Promise.all([
-          page.waitForRequest(isUpdateStatus),
+        await reserveOtp(page, "house/update-status");
+        // Chờ RESPONSE (không chỉ request): đóng context sớm thì request gắn OTP bị huỷ và bản ghi vẫn Active
+        const [res] = await Promise.all([
+          page.waitForResponse(isUpdateStatus),
           dialog(page).getByRole("button", { name: /Deactivate$/ }).click(),
         ]);
+        const done = await res.json();
+        expect(done.status, `Dọn ${created.name} (id ${created.id}): ${JSON.stringify(done)}`).toBe("success");
       }
     } finally {
       await ctx.close();
@@ -1552,6 +1562,7 @@ test.describe("Houses > Create House (ghi dữ liệu thật)", () => {
     await next.click();
     await expect.poll(steps).toEqual(["finish", "finish", "process"]);
 
+    await reserveOtp(page, "house/create");
     const [req, res] = await Promise.all([
       page.waitForRequest(isCreate),
       page.waitForResponse(isCreate),
@@ -1593,6 +1604,7 @@ test.describe("Houses > Create House (ghi dữ liệu thật)", () => {
     await openRowMenu(page, 0);
     await menuItems(page).filter({ hasText: exact("Deactivate") }).click();
     await expect(dialog(page)).toContainText(`Deactivate ${name}`);
+    await reserveOtp(page, "house/update-status");
     const [upd] = await Promise.all([
       page.waitForRequest(isUpdateStatus),
       dialog(page).getByRole("button", { name: /Deactivate$/ }).click(),

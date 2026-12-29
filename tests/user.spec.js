@@ -3,12 +3,14 @@
 // nên chỉ chạy khi RUN_FULL_TESTS=true; =false (mặc định) -> skip, không gửi request ghi. "View house" chỉ đọc nên luôn chạy.
 const { test, expect } = require("@playwright/test");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
+const { attachOtp, reserveOtp } = require("./helpers/otp");
 import { format } from "date-fns";
 const timestamp = format(new Date(), "yyyyMMddHHmmss");
 const random = `${timestamp.substring(6)}`;
 
 test("Create user success", async ({ page }) => {
   test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
+  await attachOtp(page, ["user/create"]);
   await page.goto("/admin/users/create");
 
   await page.getByRole("textbox", { name: "* Username :" }).click();
@@ -37,6 +39,7 @@ test("Create user success", async ({ page }) => {
   await page.getByText("Create Password").click();
   await page.getByRole("textbox").click();
   await page.getByRole("textbox").fill("Admin@123");
+  await reserveOtp(page); // user/create cần mã OTP thật (môi trường không bật OTP: không làm gì)
   await page.getByRole("button", { name: "Submit" }).click();
 
   await expect(page.getByText("User successfully created")).toBeVisible({

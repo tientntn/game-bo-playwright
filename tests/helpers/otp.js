@@ -21,6 +21,8 @@
 //    - Server chỉ nhận mỗi mã 1 LẦN (gửi lại -> OTP_ALREADY_USED) và mã đổi mỗi 30s -> cả tài khoản chỉ gửi được khoảng 1 request / 30s.
 //      reserveOtp giữ chỗ 1 mã (chung cho mọi worker) và chờ tới lượt TRƯỚC khi bấm, nên các timeout sau khi bấm không bị ảnh hưởng;
 //      timeout của test được cộng thêm đúng thời gian chờ.
+//    - Nhóm test ghi nhiều API mà chỉ vài API cần OTP: truyền tên API sắp gọi, vd reserveOtp(page, "currency/update"), để không tốn mã / thời gian chờ
+//      cho API không cần OTP.
 //    - Bấm mà không gọi reserveOtp trước: request bị chặn, không tới server. Test chỉ kiểm tra payload thì cứ để vậy (đỡ tốn 1 mã).
 //    - Mã sai (INCORRECT_OTP): không gửi lại và dừng mọi test cần OTP của lần chạy này, tránh khoá tài khoản.
 //    - Môi trường không yêu cầu OTP cho API đó: attachOtp / reserveOtp không làm gì, request đi thẳng.
@@ -148,11 +150,13 @@ async function attachOtp(page, endpoints) {
   );
 }
 
-// Giữ 1 mã OTP cho request kế tiếp của page và chờ tới lượt. Gọi ngay trước khi bấm nút gửi request
-async function reserveOtp(page) {
+// Giữ 1 mã OTP cho request kế tiếp của page và chờ tới lượt. Gọi ngay trước khi bấm nút gửi request.
+// endpoint: API sắp gọi (1 trong các API đã khai báo ở attachOtp); bỏ trống = bất kỳ API nào đã khai báo
+async function reserveOtp(page, endpoint) {
   const state = attached.get(page);
   if (!state) throw new Error("reserveOtp: chưa gọi attachOtp(page, [...]) cho page này");
-  if (!state.endpoints.some((x) => (realEndpoints.get(page) ?? []).includes(x))) return; // môi trường không yêu cầu OTP
+  if (endpoint && !state.endpoints.includes(endpoint)) throw new Error(`reserveOtp: "${endpoint}" chưa được khai báo trong attachOtp`);
+  if (!(endpoint ? [endpoint] : state.endpoints).some((x) => (realEndpoints.get(page) ?? []).includes(x))) return; // môi trường không yêu cầu OTP
   assertCanSend();
   const step = claimStep();
   const wait = Math.max(0, msUntil(step));

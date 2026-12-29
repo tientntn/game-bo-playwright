@@ -21,7 +21,7 @@
 // Không hard-code dữ liệu - mọi giá trị lấy từ chính dòng đầu tiên của danh sách / response dropdown.
 const fs = require("fs");
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle, settle } = require("./helpers/ui");
+const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle, settle, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
 test.use({ viewport: { width: 1920, height: 1080 } });
@@ -89,6 +89,7 @@ const checkedRadio = (page) => page.locator(".ant-radio-button-wrapper-checked")
 // Mở màn hình và chờ lần load đầu tiên (đã có gameSubCategoryId) xong
 async function openPage(page) {
   test.setTimeout(90000);
+  trackRequests(page, isList);
   const firstLoad = page.waitForResponse(isListSub, { timeout: 60000 });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
   await page.goto(URL);
@@ -119,8 +120,15 @@ async function reloadFull(page, action, match = isList) {
 }
 // Như reloadFull nhưng chỉ trả về request body
 const reloadBy = async (page, action) => (await reloadFull(page, action)).body;
-// Bấm Search, trả về { body, status, json }
-const search = (page) => reloadFull(page, () => searchBtn(page).click());
+// Bấm Search, trả về { body, status, json }.
+// Filter vừa đổi thì Search gửi 2 request list GIỐNG HỆT nhau cách nhau ~200ms -> chờ API yên để request thừa không bị bắt nhầm
+// thành request của thao tác kế tiếp (sort / đổi trang).
+async function search(page) {
+  const result = await reloadFull(page, () => searchBtn(page).click());
+  await waitRequestsQuiet(page);
+  await waitTableIdle(page);
+  return result;
+}
 
 // Đổi tab Denom Type: app gửi list_by_denom_type rồi list của Game Sub Category đầu tiên.
 // Trả về { body, json } của request list + { subs, subsBody } của list_by_denom_type

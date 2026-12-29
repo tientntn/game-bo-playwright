@@ -119,7 +119,12 @@ const ENTITIES = [
 ];
 // Tên Module hiển thị ở BẢNG khác nhãn của option trong bộ lọc Module: option có value "GameRound" mang nhãn "Pending Game Round" (đã dịch),
 // còn cột Module của bảng hiển thị chữ thô "GameRound" (FE không có bản dịch cho key này). Lọc theo option đó vẫn ra đúng các dòng -> chấp nhận cả hai tên.
-const MODULE_TABLE_ALIASES = ["GameRound"];
+// Tương tự "Agent Players" (kick / đổi trạng thái player của agent): bảng hiển thị "Agent Players", option trong bộ lọc là "Player" (gửi lên "Agent Players").
+const MODULE_OPTION_OF = { GameRound: "Pending Game Round", "Agent Players": "Player" }; // tên ở bảng -> nhãn option của bộ lọc
+const MODULE_TABLE_ALIASES = Object.keys(MODULE_OPTION_OF);
+const moduleOption = (tableName) => MODULE_OPTION_OF[tableName] ?? tableName;
+// Entity được FE dịch sang chữ khác hẳn tên trong API (không chỉ thêm dấu cách): API "AgentPlayer" -> bảng và option hiển thị "Player"
+const ENTITY_LABELS = { AgentPlayer: "Player" };
 const DATETIME = /^\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}$/;
 const MSG = { noEntries: "There are no entries found" };
 
@@ -556,7 +561,7 @@ test.describe("Administration > Audit Logs", () => {
         // Hành vi đã xác nhận (đúng thiết kế FE): màn hình hiển thị tên Module / Entity có dấu cách ("Game Paytable") còn API trả dạng liền ("GamePaytable")
         // -> so sánh bỏ qua khoảng trắng
         expect(c[COL.module].replace(/\s+/g, ""), at).toBe(norm(x.module).replace(/\s+/g, ""));
-        expect(c[COL.entity].replace(/\s+/g, ""), at).toBe(norm(x.entity).replace(/\s+/g, ""));
+        expect(c[COL.entity].replace(/\s+/g, ""), at).toBe(norm(ENTITY_LABELS[x.entity] ?? x.entity).replace(/\s+/g, ""));
         // Hành vi FE: cột Applied To cũng đi qua hàm dịch (t(appliedTo)) như Module / Entity, nên giá trị trùng translation key bị đổi hoa / thường:
         // vd code currency "ADD" (API) hiển thị "Add" -> so sánh không phân biệt hoa thường
         expect(c[COL.appliedTo].toLowerCase(), at).toBe(norm(x.appliedTo).toLowerCase());
@@ -783,7 +788,7 @@ test.describe("Administration > Audit Logs", () => {
       await searchAllTime(page);
       await ensureData(page);
       const module = (await columnValues(page, "Module"))[0];
-      await selectOption(page, "module", module);
+      await selectOption(page, "module", moduleOption(module));
       const { body, status } = await search(page);
 
       expect(status).toBe(200);
@@ -850,7 +855,7 @@ test.describe("Administration > Audit Logs", () => {
       await ensureData(page);
       const [user, module] = await Promise.all(["User Name", "Module"].map((c) => columnValues(page, c).then((v) => v[0])));
       await typeFilter(page, "username", user);
-      await selectOption(page, "module", module);
+      await selectOption(page, "module", moduleOption(module));
       const { body, json } = await search(page);
 
       expect(body.filters.username).toBe(user);
@@ -1217,7 +1222,7 @@ test.describe("Administration > Audit Logs", () => {
       await ensureData(page);
       const [user, module, entity] = await Promise.all(["User Name", "Module", "Entity"].map((c) => columnValues(page, c).then((v) => v[0])));
       await typeFilter(page, "username", user);
-      await selectOption(page, "module", module);
+      await selectOption(page, "module", moduleOption(module));
       await selectOption(page, "entities", entity);
       await selectOption(page, "actionType", "Update");
       await pickDatePreset(page, "Last 90 Days");
@@ -1227,7 +1232,7 @@ test.describe("Administration > Audit Logs", () => {
       await openPage(page); // reload
       expect(bodyOf(await reqPromise).filters).toEqual(body.filters);
       await expect(page.locator("#username")).toHaveValue(user);
-      expect(await selectedTitles(page, "module")).toEqual([module]);
+      expect(await selectedTitles(page, "module")).toEqual([moduleOption(module)]);
       expect(await selectedTitles(page, "entities")).toEqual([entity]);
       expect(await selectedTitles(page, "actionType")).toEqual(["Update"]);
       await expect(dateRangeInput(page)).toHaveValue(body.filters.time.join(" - "));

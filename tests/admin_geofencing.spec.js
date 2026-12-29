@@ -30,7 +30,7 @@ const { test, expect } = require("@playwright/test");
 const { bodyOf, ORIGIN, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -818,6 +818,9 @@ test.describe("Administration > Geofencing", () => {
     test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
     test.describe.configure({ mode: "serial" });
 
+    // Các API ghi thật của nhóm này. API nào môi trường yêu cầu OTP thì reserveOtp giữ 1 mã trước khi bấm; không yêu cầu thì không làm gì
+    const OTP_WRITES = ["geofencing/ip-restrict-create", "geofencing/ip-restrict-update", "geofencing/ip-restrict-delete"];
+
     const trackedIps = new Set(); // mọi IP QA do lần chạy này tạo (để afterAll quét nốt nếu test dừng giữa chừng)
     const trackedIds = new Set(); // id các bản ghi QA (afterEach chỉ cho phép update / delete các id này)
 
@@ -836,6 +839,7 @@ test.describe("Administration > Geofencing", () => {
       await openAdd(page);
       await fillRows(page, entries);
       await expect(modalErrors(page)).toHaveCount(0);
+      await reserveOtp(page, "geofencing/ip-restrict-create");
       const [req, res, listRes] = await Promise.all([
         page.waitForRequest(isCreate),
         page.waitForResponse(isCreate),
@@ -865,6 +869,7 @@ test.describe("Administration > Geofencing", () => {
       trackedIds.add(id);
       await deleteIcon(row.first()).click();
       await expect(delDialog(page)).toBeVisible();
+      await reserveOtp(page, "geofencing/ip-restrict-delete");
       const [req, res] = await Promise.all([page.waitForRequest(isDelete), page.waitForResponse(isDelete), delConfirmBtn(page).click()]);
       expect(bodyOf(req)).toEqual({ id });
       const json = await res.json();
@@ -886,6 +891,7 @@ test.describe("Administration > Geofencing", () => {
       const ctx = await browser.newContext({ storageState: buildStorageState(), viewport: VIEWPORT });
       const page = await ctx.newPage();
       try {
+        await attachOtp(page, OTP_WRITES);
         await openPage(page);
         for (const ip of trackedIps) await deleteEntry(page, ip).catch(() => {});
       } catch {
@@ -896,6 +902,7 @@ test.describe("Administration > Geofencing", () => {
     });
 
     test.beforeEach(async ({ page }) => {
+      await attachOtp(page, OTP_WRITES);
       await openPage(page);
       test.setTimeout(120000); // mỗi test gồm tạo + sửa / xoá + dọn trong finally
     });
@@ -1013,6 +1020,7 @@ test.describe("Administration > Geofencing", () => {
         await openEdit(page, 0);
         await expect(ipInput(page)).toHaveValue(ip);
         await remarkInput(page).fill(newRemark);
+        await reserveOtp(page, "geofencing/ip-restrict-update");
         const [req, res] = await Promise.all([page.waitForRequest(isUpdate), page.waitForResponse(isUpdate), confirmBtn(page).click()]);
         expect(bodyOf(req)).toEqual({ geofencing: { ipv4: [{ id: ids[0], value: ip, remark: newRemark }] } });
         const json = await res.json();
@@ -1038,6 +1046,7 @@ test.describe("Administration > Geofencing", () => {
         const [vreq] = await Promise.all([page.waitForRequest(isValidate), ipInput(page).fill(ip2)]);
         expect(bodyOf(vreq).value).toBe(ip2);
         await expect(modalErrors(page)).toHaveCount(0);
+        await reserveOtp(page, "geofencing/ip-restrict-update");
         const [req, res] = await Promise.all([page.waitForRequest(isUpdate), page.waitForResponse(isUpdate), confirmBtn(page).click()]);
         expect(bodyOf(req).geofencing.ipv4).toMatchObject([{ id: ids[0], value: ip2 }]);
         expect((await res.json()).status).toBe("success");
@@ -1102,6 +1111,7 @@ test.describe("Administration > Geofencing", () => {
 
         // Delete: xoá thật
         await deleteIcon(rowOfIp(page, ip).first()).click();
+        await reserveOtp(page, "geofencing/ip-restrict-delete");
         const [req, res] = await Promise.all([page.waitForRequest(isDelete), page.waitForResponse(isDelete), delConfirmBtn(page).click()]);
         expect(bodyOf(req)).toEqual({ id: ids[0] });
         const json = await res.json();

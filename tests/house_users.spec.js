@@ -32,11 +32,11 @@
 //  - Không hard-code dữ liệu: house / user / role đều lấy từ response list và dropdown; id màn hình con lấy từ icon ở dòng.
 //  - Chưa kiểm chứng được bằng UI thật khi viết spec: luồng "tạo user QA lần đầu" (kết quả sau Submit thật). Toast của Create / Reset dùng response giả.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, checkMenuItems } = require("./helpers/ui");
+const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, checkMenuItems, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { expectPersisted, expectRelations, captureFullList, codeRef, bySasEntityId } = require("./helpers/persisted");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -180,7 +180,7 @@ async function closeRowMenu(page) {
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
-  test.setTimeout(90000);
+  test.setTimeout(Math.max(90000, test.info().timeout)); // không làm ngắn timeout đã nới (vd reserveOtp cộng thêm thời gian chờ mã)
   const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
   await page.goto(URL);
@@ -1779,6 +1779,9 @@ test.describe("House > House Users", () => {
     test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
     test.describe.configure({ mode: "serial" });
 
+    // Các API ghi thật của nhóm này. API nào môi trường yêu cầu OTP thì reserveOtp giữ 1 mã trước khi bấm; không yêu cầu thì không làm gì
+    const OTP_WRITES = ["user/create", "user/update", "user/update-user-status", "user/reset-two-factory", "user/reset-password"];
+
     let qa; // { id, username, name, sasEntityId, status } - user QA (username bắt đầu bằng qaauto, Real Name "QA AUTO ...")
 
     // Tìm user QA qua dropdown Username (tìm phía server) rồi lọc + Search. Trả về null nếu chưa có
@@ -1812,6 +1815,7 @@ test.describe("House > House Users", () => {
     async function confirmToggle(page, action) {
       await openRowMenu(page, 0);
       await menuItems(page).filter({ hasText: exact(action) }).click();
+      await reserveOtp(page, "user/update-user-status");
       const [req, res] = await Promise.all([
         page.waitForRequest(isUpdateStatus),
         page.waitForResponse(isUpdateStatus),
@@ -1832,7 +1836,13 @@ test.describe("House > House Users", () => {
       if (cur.name !== qa.name) {
         await openRowAction(page, 0, 1);
         await nameInput(page).fill(qa.name);
-        await Promise.all([page.waitForResponse(isUpdate), saveBtn(page).click()]);
+        await reserveOtp(page, "user/update");
+        const [res] = await Promise.all([page.waitForResponse(isUpdate), saveBtn(page).click()]);
+        const json = await res.json();
+        expect(json.status, `Khôi phục tên user QA ${qa.username}: ${JSON.stringify(json)}`).toBe("success");
+        // Chờ app tự chuyển về danh sách xong: mở trang khác (page.goto) ngay lúc này sẽ bị huỷ giữa chừng (net::ERR_ABORTED)
+        await expect(page).toHaveURL(/\/house\/users$/);
+        await settle(page);
       }
     }
 
@@ -1842,6 +1852,7 @@ test.describe("House > House Users", () => {
       const ctx = await browser.newContext({ storageState: buildStorageState(), viewport: VIEWPORT });
       const page = await ctx.newPage();
       try {
+        await attachOtp(page, OTP_WRITES);
         await page.addInitScript(() => {
           for (const k of Object.keys(localStorage)) if (/house_users_(filter|page_size)$/.test(k)) localStorage.removeItem(k);
         });
@@ -1852,6 +1863,8 @@ test.describe("House > House Users", () => {
     });
 
     test.beforeEach(async ({ page }) => {
+      trackRequests(page, isList);
+      await attachOtp(page, OTP_WRITES);
       await openPage(page);
     });
 
@@ -1884,6 +1897,7 @@ test.describe("House > House Users", () => {
       const f = await fillStep1(page, houses, { status: "Inactive" });
       test.skip(!f, "Không có house nào có role để tạo user QA");
       await goStep2(page);
+      await reserveOtp(page, "user/create");
       const [req, res] = await Promise.all([page.waitForRequest(isCreate), page.waitForResponse(isCreate), submitBtn(page).click()]);
       const body = bodyOf(req);
       expect(body).toMatchObject({
@@ -1951,6 +1965,9 @@ test.describe("House > House Users", () => {
         const d = await openRowAction(page, 0, 1);
         await expect(nameInput(page)).toHaveValue(qa.name);
         await nameInput(page).fill(newName);
+        await reserveOtp(page, "user/update");
+        const listLoaded = page.waitForResponse(isList);
+        listLoaded.catch(() => {}); // Save bị từ chối thì không có request list
         const [req, res] = await Promise.all([page.waitForRequest(isUpdate), page.waitForResponse(isUpdate), saveBtn(page).click()]);
         expect(bodyOf(req)).toMatchObject({
           id: qa.id,
@@ -1964,6 +1981,9 @@ test.describe("House > House Users", () => {
         await expect(toasts(page).filter({ hasText: MSG.updated })).toBeVisible();
         await expect(page).toHaveURL(/\/house\/users$/);
 
+        // Về danh sách, app tự tải lại bảng và điền lại filter đã nhớ: chờ API yên rồi mới Search, nếu không sẽ bắt nhầm request chưa lọc
+        await listLoaded;
+        await waitRequestsQuiet(page);
         await settle(page);
         const { json: after } = await filterQa(page, qa.username);
         expect(after.data.list[0]).toMatchObject({ id: qa.id, username: qa.username, name: newName });
@@ -2000,14 +2020,21 @@ test.describe("House > House Users", () => {
       await filterQa(page, qa.username);
       await openRowMenu(page, 0);
       await menuItems(page).filter({ hasText: exact("Reset 2FA") }).click();
+      await reserveOtp(page, "user/reset-two-factory");
       const [req, res] = await Promise.all([
         page.waitForRequest(isReset2fa),
         page.waitForResponse(isReset2fa),
         dialog(page).getByRole("button", { name: "OK" }).click(),
       ]);
       expect(bodyOf(req)).toEqual({ id: qa.id, sasEntityId: qa.sasEntityId });
-      expect((await res.json()).status).toBe("success");
-      await expect(toasts(page).filter({ hasText: MSG.success })).toBeVisible();
+      const json = await res.json();
+      if (json.status === "success") {
+        await expect(toasts(page).filter({ hasText: MSG.success })).toBeVisible();
+      } else {
+        // User QA chưa bind OTP nên backend không cho reset: fail + messageCode USER_OTP_UNBINDED (hành vi đúng, giống admin_users.spec.js)
+        expect(json, `Server trả ${json.messageCode}: ${json.message}`).toMatchObject({ status: "fail", messageCode: "USER_OTP_UNBINDED", message: "User OTP is not binded" });
+        await expect(toasts(page).filter({ hasText: json.message })).toBeVisible();
+      }
     });
 
     test("Reset Password user QA (thật, tự sinh): gửi user/reset-password {entityUserId, password}, toast Success", async ({ page }) => {
@@ -2015,6 +2042,7 @@ test.describe("House > House Users", () => {
       await filterQa(page, qa.username);
       await openRowMenu(page, 0);
       await menuItems(page).filter({ hasText: exact("Reset Password") }).click();
+      await reserveOtp(page, "user/reset-password");
       const [req, res] = await Promise.all([
         page.waitForRequest(isResetPassword),
         page.waitForResponse(isResetPassword),
@@ -2023,7 +2051,8 @@ test.describe("House > House Users", () => {
       const body = bodyOf(req);
       expect(body).toMatchObject({ entityUserId: String(qa.id), forceUpdatePassword: false });
       expect(body.password).toBe(body.newPassword);
-      expect((await res.json()).status).toBe("success");
+      const json = await res.json();
+      expect(json.status, `Server trả ${json.messageCode}: ${json.message}`).toBe("success");
       await expect(toasts(page).filter({ hasText: MSG.success })).toBeVisible();
     });
   });

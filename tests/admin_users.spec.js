@@ -35,10 +35,10 @@
 //  - Không hard-code dữ liệu: user / role đều lấy từ response list và dropdown; id màn hình con lấy từ icon ở dòng.
 //  - Toast của Create / Reset (nhánh response GIẢ) không phản ánh server thật; luồng "tạo user QA lần đầu" chỉ kiểm chứng khi chạy thật.
 const { test, expect } = require("@playwright/test");
-const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, checkMenuItems } = require("./helpers/ui");
+const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, checkMenuItems, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -188,7 +188,7 @@ async function closeRowMenu(page) {
 
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
-  test.setTimeout(90000);
+  test.setTimeout(Math.max(90000, test.info().timeout)); // không làm ngắn timeout đã nới (vd reserveOtp cộng thêm thời gian chờ mã)
   const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
   await page.goto(URL);
@@ -1723,6 +1723,9 @@ test.describe("Administration > Users", () => {
     test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
     test.describe.configure({ mode: "serial" });
 
+    // Các API ghi thật của nhóm này. API nào môi trường yêu cầu OTP thì reserveOtp giữ 1 mã trước khi bấm; không yêu cầu thì không làm gì
+    const OTP_WRITES = ["user/create", "user/update", "user/update-user-status", "user/reset-two-factory", "user/reset-password"];
+
     let qa; // { id, username, name, sasEntityId, status } - user QA (username bắt đầu bằng qaauto, Real Name "QA AUTO ...")
 
     // Tìm user QA qua dropdown Username (tìm phía server) rồi lọc + Search. Trả về null nếu chưa có
@@ -1756,6 +1759,7 @@ test.describe("Administration > Users", () => {
     async function confirmToggle(page, action) {
       await openRowMenu(page, 0);
       await menuItems(page).filter({ hasText: exact(action) }).click();
+      await reserveOtp(page, "user/update-user-status");
       const [req, res] = await Promise.all([
         page.waitForRequest(isUpdateStatus),
         page.waitForResponse(isUpdateStatus),
@@ -1776,7 +1780,13 @@ test.describe("Administration > Users", () => {
       if (cur.name !== qa.name) {
         await openRowAction(page, 0, 1);
         await nameInput(page).fill(qa.name);
-        await Promise.all([page.waitForResponse(isUpdate), saveBtn(page).click()]);
+        await reserveOtp(page, "user/update");
+        const [res] = await Promise.all([page.waitForResponse(isUpdate), saveBtn(page).click()]);
+        const json = await res.json();
+        expect(json.status, `Khôi phục tên user QA ${qa.username}: ${JSON.stringify(json)}`).toBe("success");
+        // Chờ app tự chuyển về danh sách xong: mở trang khác (page.goto) ngay lúc này sẽ bị huỷ giữa chừng (net::ERR_ABORTED)
+        await expect(page).toHaveURL(/\/admin\/users$/);
+        await settle(page);
         // Chờ app điều hướng xong về danh sách, tránh page.goto kế tiếp bị ERR_ABORTED giữa chừng
         await expect(page).toHaveURL(/\/admin\/users$/);
         await settle(page);
@@ -1789,6 +1799,7 @@ test.describe("Administration > Users", () => {
       const ctx = await browser.newContext({ storageState: buildStorageState(), viewport: VIEWPORT });
       const page = await ctx.newPage();
       try {
+        await attachOtp(page, OTP_WRITES);
         await page.addInitScript(() => {
           for (const k of Object.keys(localStorage)) if (/admin_users_(filter|page_size)$/.test(k)) localStorage.removeItem(k);
         });
@@ -1799,6 +1810,8 @@ test.describe("Administration > Users", () => {
     });
 
     test.beforeEach(async ({ page }) => {
+      trackRequests(page, isList);
+      await attachOtp(page, OTP_WRITES);
       await openPage(page);
     });
 
@@ -1831,6 +1844,7 @@ test.describe("Administration > Users", () => {
       const f = await fillStep1(page, roles, { status: "Inactive" });
       test.skip(!f, "Hệ thống chưa có role để tạo user QA");
       await goStep2(page);
+      await reserveOtp(page, "user/create");
       const [req, res] = await Promise.all([page.waitForRequest(isCreate), page.waitForResponse(isCreate), submitBtn(page).click()]);
       const body = bodyOf(req);
       expect(body).toMatchObject({
@@ -1887,6 +1901,9 @@ test.describe("Administration > Users", () => {
         const d = await openRowAction(page, 0, 1);
         await expect(nameInput(page)).toHaveValue(qa.name);
         await nameInput(page).fill(newName);
+        await reserveOtp(page, "user/update");
+        const listLoaded = page.waitForResponse(isList);
+        listLoaded.catch(() => {}); // Save bị từ chối thì không có request list
         const [req, res] = await Promise.all([page.waitForRequest(isUpdate), page.waitForResponse(isUpdate), saveBtn(page).click()]);
         expect(bodyOf(req)).toMatchObject({
           id: qa.id,
@@ -1900,6 +1917,9 @@ test.describe("Administration > Users", () => {
         await expect(toasts(page).filter({ hasText: MSG.updated })).toBeVisible();
         await expect(page).toHaveURL(/\/admin\/users$/);
 
+        // Về danh sách, app tự tải lại bảng và điền lại filter đã nhớ: chờ API yên rồi mới Search, nếu không sẽ bắt nhầm request chưa lọc
+        await listLoaded;
+        await waitRequestsQuiet(page);
         await settle(page);
         const { json: after } = await filterQa(page, qa.username);
         expect(after.data.list[0]).toMatchObject({ id: qa.id, username: qa.username, name: newName });
@@ -1936,6 +1956,7 @@ test.describe("Administration > Users", () => {
       await filterQa(page, qa.username);
       await openRowMenu(page, 0);
       await menuItems(page).filter({ hasText: exact("Reset 2FA") }).click();
+      await reserveOtp(page, "user/reset-two-factory");
       const [req, res] = await Promise.all([
         page.waitForRequest(isReset2fa),
         page.waitForResponse(isReset2fa),
@@ -1957,6 +1978,7 @@ test.describe("Administration > Users", () => {
       await filterQa(page, qa.username);
       await openRowMenu(page, 0);
       await menuItems(page).filter({ hasText: exact("Reset Password") }).click();
+      await reserveOtp(page, "user/reset-password");
       const [req, res] = await Promise.all([
         page.waitForRequest(isResetPassword),
         page.waitForResponse(isResetPassword),
@@ -1965,7 +1987,8 @@ test.describe("Administration > Users", () => {
       const body = bodyOf(req);
       expect(body).toMatchObject({ entityUserId: String(qa.id), forceUpdatePassword: false });
       expect(body.password).toBe(body.newPassword);
-      expect((await res.json()).status).toBe("success");
+      const json = await res.json();
+      expect(json.status, `Server trả ${json.messageCode}: ${json.message}`).toBe("success");
       await expect(toasts(page).filter({ hasText: MSG.success })).toBeVisible();
     });
   });

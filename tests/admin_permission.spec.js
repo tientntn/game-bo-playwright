@@ -44,7 +44,7 @@ const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -1602,6 +1602,9 @@ test.describe("Administration > Permissions", () => {
     test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
     test.describe.configure({ mode: "serial" });
 
+    // Các API ghi thật của nhóm này. API nào môi trường yêu cầu OTP thì reserveOtp giữ 1 mã trước khi bấm; không yêu cầu thì không làm gì
+    const OTP_WRITES = ["permission/create", "permission/update"];
+
     // Quyền QA gốc: { id, name, url, isPublic, capabilities: [{ category, type, hierarchyMap }] }
     // (name QA_UI_PERM_<ts>, Public = False, 1 capability VIEW của QA_UI_CATEGORY cho Admin)
     let qa;
@@ -1636,6 +1639,7 @@ test.describe("Administration > Permissions", () => {
 
     // Lưu form Update và kiểm tra request / response permission/update. Chỉ gửi lên đúng quyền QA
     async function saveUpdate(page, fields) {
+      await reserveOtp(page, "permission/update");
       const [req, res] = await Promise.all([page.waitForRequest(isUpdate), page.waitForResponse(isUpdate), saveBtn(page).click()]);
       const body = bodyOf(req);
       expect(body).toMatchObject({ id: qa.id, ...fields });
@@ -1683,6 +1687,7 @@ test.describe("Administration > Permissions", () => {
       const ctx = await browser.newContext({ storageState: buildStorageState(), viewport: VIEWPORT });
       const page = await ctx.newPage();
       try {
+        await attachOtp(page, OTP_WRITES);
         await page.addInitScript(() => {
           for (const k of Object.keys(localStorage)) if (/admin_permission_(filter|page_size)$|sorter__admin_permission$/.test(k)) localStorage.removeItem(k);
         });
@@ -1693,6 +1698,7 @@ test.describe("Administration > Permissions", () => {
     });
 
     test.beforeEach(async ({ page }) => {
+      await attachOtp(page, OTP_WRITES);
       await openPage(page);
       // Test CRUD gồm nhiều lần tải trang + khôi phục quyền QA trong finally -> cần timeout dài hơn mặc định
       test.setTimeout(240000);
@@ -1719,6 +1725,7 @@ test.describe("Administration > Permissions", () => {
       const name = `${QA_PREFIX}${Date.now()}`;
       const url = `/api/v1/qa-ui/${Date.now()}`;
       await fillForm(page, { name, url, isPublic: false, capabilities: QA_CAPS });
+      await reserveOtp(page, "permission/create");
       const [req, res] = await Promise.all([page.waitForRequest(isCreate), page.waitForResponse(isCreate), saveBtn(page).click()]);
       expect(bodyOf(req)).toEqual({ name, url, isPublic: false, capabilities: QA_CAPS });
       const json = await res.json();

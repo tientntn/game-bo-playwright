@@ -36,7 +36,7 @@
 const { test, expect } = require("@playwright/test");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
-const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
+const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
 
 const VIEWPORT = { width: 1920, height: 1080 };
 test.use({
@@ -1489,6 +1489,7 @@ test.describe("Download History", () => {
       await filterEl(page, "code").locator("input").fill(code);
       await Promise.all([page.waitForRequest(endsWith("/currency/list")), searchBtn(page).click()]);
       await settle(page);
+      await reserveOtp(page); // Export cần mã OTP thật (môi trường không bật OTP: không làm gì)
       const [req] = await Promise.all([page.waitForRequest(isDownload), page.locator("button.NextGen-export-button").click()]);
       const body = bodyOf(req);
       const toast = toasts(page).filter({ hasText: MSG.processing }).first();
@@ -1561,7 +1562,8 @@ test.describe("Download History", () => {
       }
     });
 
-    test.beforeEach(async () => {
+    test.beforeEach(async ({ page }) => {
+      await attachOtp(page, ["download"]);
       test.setTimeout(240000); // mỗi test gồm Export + chờ hoàn tất + xoá + dọn trong finally
     });
 
@@ -1732,6 +1734,7 @@ test.describe("Download History", () => {
         if (!(await page.getByRole("button", { name: "Download New" }).isVisible())) await createExportDuplicate(page, first.code);
         await page.getByRole("button", { name: "Download New" }).click();
         const toast = toasts(page).filter({ hasText: MSG.processing }).first();
+        await reserveOtp(page); // OK = xoá file cũ rồi Export lại
         await confirmDlg.getByRole("button", { name: "OK" }).click();
         await expect(toast).toBeVisible();
         const second = Number((await toast.innerText()).match(MSG.processing)[1]);
@@ -1764,6 +1767,7 @@ test.describe("Download History", () => {
       await filterEl(page, "code").locator("input").fill(code);
       await Promise.all([page.waitForRequest(endsWith("/currency/list")), searchBtn(page).click()]);
       await settle(page);
+      await reserveOtp(page);
       await Promise.all([page.waitForRequest(isDownload), page.locator("button.NextGen-export-button").click()]);
     }
   });

@@ -152,8 +152,19 @@ const hoverTip = async (page, target, text) => {
   }).toPass({ timeout: 15000 });
 };
 
+// page -> response currencyrate/history gần nhất (xem openHistory)
+const lastHistory = new WeakMap();
+function rememberHistory(page) {
+  if (lastHistory.has(page)) return;
+  lastHistory.set(page, null);
+  page.on("response", (res) => {
+    if (isHistory(res)) lastHistory.set(page, res);
+  });
+}
+
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
+  rememberHistory(page);
   test.setTimeout(Math.max(test.info().timeout, 90000)); // không hạ timeout đã nới ở các test CRUD khi openPage được gọi lại giữa test
   const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
@@ -328,10 +339,21 @@ async function openUpdate(page, row) {
   };
 }
 
-// Mở hộp thoại History của 1 dòng. Trả về currencyrate/history response (data)
-async function openHistory(page, row) {
-  const [res] = await Promise.all([page.waitForResponse(isHistory), actionIcon(row, ICON.history).click()]);
+// Mở hộp thoại History của 1 dòng. Trả về currencyrate/history response (data).
+// `updatedId`: chỉ truyền khi vừa Update xong currency đó. Update thành công thì app TỰ tải lại History (hộp thoại Update đang dùng dữ liệu này),
+// nên bấm icon History ngay sau đó app có thể dùng luôn dữ liệu vừa tải mà không gửi request nữa -> lấy response gần nhất của đúng currency đó.
+async function openHistory(page, row, updatedId = null) {
+  const [fresh] = await Promise.all([
+    page.waitForResponse(isHistory, { timeout: updatedId ? 5000 : 30000 }).catch((e) => {
+      if (updatedId) return null;
+      throw e;
+    }),
+    actionIcon(row, ICON.history).click(),
+  ]);
   await expect(dialog(page)).toContainText("Currency History");
+  const res = fresh ?? lastHistory.get(page);
+  expect(res, "Bấm History không có request và trước đó cũng chưa tải History lần nào").toBeTruthy();
+  if (updatedId) expect(bodyOf(res.request()).id, "History phải là của currency vừa Update").toBe(updatedId);
   return (await res.json()).data;
 }
 
@@ -1576,6 +1598,9 @@ test.describe("Administration > Currency", () => {
     test.skip(!RUN_FULL_TESTS, SKIP_WRITE_REASON);
     test.describe.configure({ mode: "serial" });
 
+    // Các API ghi thật của nhóm này. API nào môi trường yêu cầu OTP thì reserveOtp giữ 1 mã trước khi bấm; không yêu cầu thì không làm gì
+    const OTP_WRITES = ["currency/create", "currency/update", "currency/deactivate"];
+
     let qa; // { id, code, name, maxPayout, exchangeRate, isSweep, status } - currency QA gốc (code QAUI + 6 chữ HOA, name QA-UI-CURRENCY <code>)
 
     // Lọc danh sách CHỈ theo Code của currency QA rồi Search. Trả về { body, json }.
@@ -1607,6 +1632,7 @@ test.describe("Administration > Currency", () => {
 
     // Lưu hộp thoại Update và kiểm tra request / response currency/update. Chỉ gửi lên đúng currency QA
     async function saveUpdate(page, fields) {
+      await reserveOtp(page, "currency/update");
       const [req, res] = await Promise.all([page.waitForRequest(isUpdate), page.waitForResponse(isUpdate), saveBtn(page).click()]);
       const body = bodyOf(req);
       expect(body).toMatchObject({ id: qa.id, ...fields });
@@ -1648,6 +1674,7 @@ test.describe("Administration > Currency", () => {
       const ctx = await browser.newContext({ storageState: buildStorageState(), viewport: VIEWPORT });
       const page = await ctx.newPage();
       try {
+        await attachOtp(page, OTP_WRITES);
         await page.addInitScript(() => {
           for (const k of Object.keys(localStorage)) if (/admin_currency_(filter|page_size)$/.test(k)) localStorage.removeItem(k);
         });
@@ -1658,6 +1685,7 @@ test.describe("Administration > Currency", () => {
     });
 
     test.beforeEach(async ({ page }) => {
+      await attachOtp(page, OTP_WRITES);
       await openPage(page);
       // Test CRUD gồm nhiều lần tải trang + khôi phục currency QA trong finally -> cần timeout dài hơn mặc định
       test.setTimeout(240000);
@@ -1685,6 +1713,7 @@ test.describe("Administration > Currency", () => {
       const code = qaCode();
       const name = `QA-UI-CURRENCY ${code}`;
       await fillForm(page, { name, code, maxPayout: "1234.5", exchangeRate: "2.5" });
+      await reserveOtp(page, "currency/create");
       const [vres, req, res] = await Promise.all([
         page.waitForResponse(isValidate),
         page.waitForRequest(isCreate),
@@ -1774,7 +1803,7 @@ test.describe("Administration > Currency", () => {
         await saveUpdate(page, { exchangeRate: String(newRate), name: qa.name });
         await expect(qaRow(page).locator("td").nth(COL.rate)).toHaveText(String(newRate));
 
-        const hist = await openHistory(page, qaRow(page));
+        const hist = await openHistory(page, qaRow(page), qa.id);
         expect(hist.list.some((h) => Number(h.exchangeRateOld) === oldRate && Number(h.exchangeRateNew) === newRate), JSON.stringify(hist.list)).toBe(true);
         const entry = hist.list.find((h) => Number(h.exchangeRateOld) === oldRate && Number(h.exchangeRateNew) === newRate);
         expect(entry.code).toBe(qa.code);
@@ -1845,6 +1874,7 @@ test.describe("Administration > Currency", () => {
     test("Icon bật / tắt trên dòng (xác nhận thật): gửi currency/deactivate {ids:[id QA], status đảo}, toast Success, Status + icon đổi; rồi khôi phục", async ({ page }) => {
       test.skip(!qa, "Chưa có currency QA");
       const flip = async (from, action) => {
+        await reserveOtp(page, "currency/deactivate");
         const [req, res] = await Promise.all([
           page.waitForRequest(isDeactivate),
           page.waitForResponse(isDeactivate),
@@ -1885,6 +1915,7 @@ test.describe("Administration > Currency", () => {
           await qaRow(page).locator('input[type="checkbox"]').check();
           await bulkBtns(page).nth(step.i).click();
           await expect(dialog(page)).toContainText(`${step.btn} ${norm(qa.name)} currency`);
+          await reserveOtp(page, "currency/deactivate");
           const [req, res] = await Promise.all([
             page.waitForRequest(isDeactivate),
             page.waitForResponse(isDeactivate),
