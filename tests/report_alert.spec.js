@@ -13,6 +13,7 @@
 // Màn hình không có nút Export.
 // Không hard-code dữ liệu (người chơi, game, rule...) - mọi giá trị lấy từ chính dòng đầu tiên của báo cáo.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, waitTableIdle } = require("./helpers/ui");
 
 const URL = "/report/alert";
@@ -240,12 +241,13 @@ async function ensureData(page, test) {
 // ---------------------------------------------------------------------------
 test.describe("Report > Alert Report", () => {
   test.beforeEach(async ({ page }) => {
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, đủ filter và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, đủ filter và 2 nút Search/Reset", async ({ page }) => {
       await expect(breadcrumb(page)).toHaveText("Alert Report");
       for (const [label, id] of [
         ["Timezone", "timezoneId"],
@@ -265,7 +267,7 @@ test.describe("Report > Alert Report", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: chỉ có Timezone, còn lại để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: chỉ có Timezone, còn lại để trống", async ({ page }) => {
       await expect(filterEl(page, "timezoneId").locator(".ant-select-selection-item")).toContainText(
         /^\(GMT [+-]\d{2}:\d{2}\)/,
       );
@@ -279,13 +281,13 @@ test.describe("Report > Alert Report", () => {
       }
     });
 
-    test(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự, có Manage Columns và không có Export`, async ({ page }) => {
+    viewTest(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự, có Manage Columns và không có Export`, async ({ page }) => {
       expect(await headers(page)).toEqual(COLUMNS);
       await expect(columnBtn(page)).toBeVisible();
       await expect(exportBtn(page)).toHaveCount(0);
     });
 
-    test("Mặc định 10 dòng / trang, sắp xếp mới nhất (id giảm dần) lên đầu", async ({ page }) => {
+    viewTest("Mặc định 10 dòng / trang, sắp xếp mới nhất (id giảm dần) lên đầu", async ({ page }) => {
       const { body, json } = await search(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       expect(body).toMatchObject({ page: 1, pageSize: 10, sortBy: "id", sortDirection: "desc" });
@@ -295,7 +297,7 @@ test.describe("Report > Alert Report", () => {
       await expect(summary(page)).toHaveText(/^Showing 1 - \d+ of /);
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -796,6 +798,7 @@ test.describe("Report > Alert Report", () => {
 
   // ===== 8. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", {
@@ -803,7 +806,7 @@ test.describe("Report > Alert Report", () => {
       });
 
     // Popover chỉ có danh sách cột (không có tiêu đề "Column Display", không có nút Save / Reset to Default)
-    test("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
       await columnBtn(page).click();
       await expect(columnPopover(page)).toBeVisible();
 
@@ -815,7 +818,7 @@ test.describe("Report > Alert Report", () => {
       await expect(columnPopover(page).getByRole("button")).toHaveCount(0);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Win Rate").locator("label").click();
       expect(await headers(page)).not.toContain("Win Rate");
@@ -826,6 +829,7 @@ test.describe("Report > Alert Report", () => {
     });
 
     // Không có nút Save / Reset to Default: cấu hình cột KHÔNG được lưu, reload trang (F5) thì hiện lại đủ cột
+    // Cần trang riêng nên không dùng viewTest
     test("Cấu hình cột KHÔNG được lưu: reload trang thì hiện lại đủ cột", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Rule Name").locator("label").click();
@@ -835,7 +839,7 @@ test.describe("Report > Alert Report", () => {
       expect(await headers(page)).toEqual(COLUMNS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       await ensureData(page, test);
       const before = await columnValues(page, "Player Name");
       await columnBtn(page).click();

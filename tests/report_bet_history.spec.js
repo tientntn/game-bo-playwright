@@ -7,6 +7,7 @@
 // Không hard-code dữ liệu (player, game, round...) - mọi giá trị đều lấy từ chính dòng đầu tiên
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
@@ -231,12 +232,13 @@ async function clearDate(page, id) {
 test.describe("Report > Bet History", () => {
   test.beforeEach(async ({ page }) => {
     await attachOtp(page, ["download"]); // cho các test Export
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, đủ 18 filter và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, đủ 18 filter và 2 nút Search/Reset", async ({ page }) => {
       await expect(pageTitle(page)).toBeVisible();
 
       const labels = await page
@@ -248,7 +250,7 @@ test.describe("Report > Bet History", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định đúng", async ({ page }) => {
+    viewTest("Giá trị filter mặc định đúng", async ({ page }) => {
       // Timezone, Record Scope là field bắt buộc nên luôn có giá trị mặc định
       await expect(
         filterEl(page, "timezoneId").locator(".ant-select-selection-item"),
@@ -288,7 +290,7 @@ test.describe("Report > Bet History", () => {
       }
     });
 
-    test("Bảng có đủ 26 cột đúng thứ tự và các nút Export / Manage Columns", async ({
+    viewTest("Bảng có đủ 26 cột đúng thứ tự và các nút Export / Manage Columns", async ({
       page,
     }) => {
       expect(await headers(page)).toEqual(ALL_COLUMNS);
@@ -296,7 +298,7 @@ test.describe("Report > Bet History", () => {
       await expect(columnBtn(page)).toBeVisible();
     });
 
-    test("Mặc định sắp xếp Settled Time giảm dần, 10 dòng / trang", async ({ page }) => {
+    viewTest("Mặc định sắp xếp Settled Time giảm dần, 10 dòng / trang", async ({ page }) => {
       await ensureData(page, test);
       await expect(summary(page)).toHaveText(/^Showing 1 - (10|\d) of /);
       expect(await rows(page).count()).toBeLessThanOrEqual(10);
@@ -306,14 +308,14 @@ test.describe("Report > Bet History", () => {
       expect(settled).toEqual([...settled].sort().reverse());
     });
 
-    test("Icon (i) hiển thị hướng dẫn sử dụng filter", async ({ page }) => {
+    viewTest("Icon (i) hiển thị hướng dẫn sử dụng filter", async ({ page }) => {
       await page.locator(".tooltip-remark__icon").first().hover();
       const tip = page.locator(".ant-tooltip:not(.ant-tooltip-hidden)");
       await expect(tip).toContainText("Timezone is a mandatory field");
       await expect(tip).toContainText("Bet Time/Settled Time or Round ID/Bet ID");
     });
 
-    test("Tooltip của cột Effective Turnover giải thích công thức", async ({ page }) => {
+    viewTest("Tooltip của cột Effective Turnover giải thích công thức", async ({ page }) => {
       await page
         .locator(".ant-table-thead th", { hasText: "Effective Turnover" })
         .locator('[aria-label="info-circle"]')
@@ -323,7 +325,7 @@ test.describe("Report > Bet History", () => {
       );
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -832,13 +834,14 @@ test.describe("Report > Bet History", () => {
 
   // ===== 8. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột (tránh "Bet ID" khớp luôn "Parent Bet ID")
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", {
         hasText: new RegExp(`^\s*${name}\s*$`),
       });
 
-    test("Popover liệt kê đủ cột cùng nút Reset to Default / Save", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột cùng nút Reset to Default / Save", async ({ page }) => {
       await columnBtn(page).click();
       await expect(columnPopover(page)).toContainText("Column Display");
       await expect(columnPopover(page).getByRole("button", { name: "Reset to Default" })).toBeVisible();
@@ -850,7 +853,7 @@ test.describe("Report > Bet History", () => {
       expect(names.map((n) => n.trim())).toEqual(ALL_COLUMNS);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Round ID").locator("label").click();
       expect(await headers(page)).not.toContain("Round ID");
@@ -860,6 +863,7 @@ test.describe("Report > Bet History", () => {
       expect(await headers(page)).toEqual(ALL_COLUMNS);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Save đóng popover và lưu cấu hình cột (giữ nguyên sau khi reload)", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Feature Instance ID").locator("label").click();
@@ -871,6 +875,7 @@ test.describe("Report > Bet History", () => {
       expect(await headers(page)).toHaveLength(ALL_COLUMNS.length - 1);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Reset to Default khôi phục toàn bộ cột", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Round ID").locator("label").click();
@@ -881,7 +886,7 @@ test.describe("Report > Bet History", () => {
       expect(await headers(page)).toEqual(ALL_COLUMNS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       const before = await columnValues(page, "Bet ID");
       await columnBtn(page).click();
       await item(page, "Round ID").locator("label").click();

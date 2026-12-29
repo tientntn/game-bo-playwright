@@ -33,6 +33,7 @@
 //      * afterEach kiểm tra mọi request ghi chỉ nhắm vào rule QA (create: name QA-AUTO-...; update / deactivate: id = id rule QA).
 //  - Không hard-code dữ liệu: rule / category / game đều lấy từ response list và dropdown.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -508,7 +509,7 @@ test.describe("Administration > Risk Management", () => {
   test.describe("Chỉ đọc (không ghi dữ liệu thật)", () => {
     test.beforeEach(async ({ page }) => {
       await blockWrites(page);
-      await openPage(page);
+      await openOrReuse(page, openPage);
     });
 
     // Mọi test không được gửi request ghi nào ngoài danh sách được phép (và request được phép cũng không tới server thật)
@@ -521,18 +522,19 @@ test.describe("Administration > Risk Management", () => {
 
     // ===== 1. Hiển thị màn hình =====
     test.describe("Hiển thị mặc định", () => {
-      test("Có tiêu đề 'Risk Management'", async ({ page }) => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+      viewTest("Có tiêu đề 'Risk Management'", async ({ page }) => {
         await expect(breadcrumb(page)).toHaveText("Risk Management");
       });
 
-      test("Có đủ 4 filter và 2 nút Search/Reset", async ({ page }) => {
+      viewTest("Có đủ 4 filter và 2 nút Search/Reset", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-element")).toHaveCount(FILTERS.length);
         for (const [id, label] of FILTERS) await expect(filterEl(page, id), id).toContainText(label);
         await expect(searchBtn(page)).toBeVisible();
         await expect(resetBtn(page)).toBeVisible();
       });
 
-      test("Loại filter: Rule Name là ô nhập chữ; Severity / Channels chọn nhiều; Status chọn 1", async ({ page }) => {
+      viewTest("Loại filter: Rule Name là ô nhập chữ; Severity / Channels chọn nhiều; Status chọn 1", async ({ page }) => {
         await expect(filterEl(page, "name").locator("input")).toHaveCount(1);
         await expect(filterEl(page, "name").locator(".ant-select")).toHaveCount(0);
         for (const id of ["severity", "channels"]) {
@@ -542,14 +544,14 @@ test.describe("Administration > Risk Management", () => {
         await expect(filterEl(page, "status").locator(".ant-select-multiple")).toHaveCount(0);
       });
 
-      test("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
+      viewTest("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
         await expect(page.locator("#name")).toHaveValue("");
         for (const id of ["severity", "channels", "status"]) {
           await expect(filterEl(page, id).locator(".ant-select-selection-item"), `#${id} phải trống`).toHaveCount(0);
         }
       });
 
-      test(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự, có Add New + Manage Columns, không có Export / chọn dòng`, async ({ page }) => {
+      viewTest(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự, có Add New + Manage Columns, không có Export / chọn dòng`, async ({ page }) => {
         expect(await headers(page)).toEqual(COLUMNS);
         await expect(addBtn(page)).toBeVisible();
         await expect(columnBtn(page)).toBeVisible();
@@ -557,7 +559,7 @@ test.describe("Administration > Risk Management", () => {
         await expect(page.locator('.ant-table input[type="checkbox"]')).toHaveCount(0);
       });
 
-      test("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters rỗng", async ({ page }) => {
+      viewTest("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters rỗng", async ({ page }) => {
         const { body, status, json } = await search(page);
         expect(status).toBe(200);
         expect(body).toEqual({ page: 1, pageSize: 10, sortBy: "id", sortDirection: "desc", filters: {} });
@@ -565,7 +567,7 @@ test.describe("Administration > Risk Management", () => {
         expect(json.data.list.length).toBeLessThanOrEqual(10);
       });
 
-      test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+      viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
         const { json } = await search(page);
         test.skip(json.data.list.length === 0, "Không có dữ liệu");
         const shown = Math.min(10, json.data.totalCount);
@@ -573,7 +575,7 @@ test.describe("Administration > Risk Management", () => {
         await expect(rows(page)).toHaveCount(shown);
       });
 
-      test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+      viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
         const bar = page.locator(".NextGen-filter-bar__items");
         await expect(bar).toBeVisible();
         await filterToggle(page).click();
@@ -1493,11 +1495,12 @@ test.describe("Administration > Risk Management", () => {
 
     // ===== 12. Manage Columns =====
     test.describe("Manage Columns", () => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
       // hasText dạng RegExp khớp CHÍNH XÁC tên cột
       const item = (page, name) =>
         columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-      test("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
+      viewTest("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
         await columnBtn(page).click();
         await expect(columnPopover(page)).toBeVisible();
         const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items .ant-typography").allInnerTexts();
@@ -1506,7 +1509,7 @@ test.describe("Administration > Risk Management", () => {
         await expect(columnPopover(page).getByRole("button")).toHaveCount(0);
       });
 
-      test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+      viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Channels").locator("label").click();
         expect(await headers(page)).not.toContain("Channels");
@@ -1516,14 +1519,14 @@ test.describe("Administration > Risk Management", () => {
         expect(await headers(page)).toEqual(COLUMNS);
       });
 
-      test("Ẩn nhiều cột cùng lúc", async ({ page }) => {
+      viewTest("Ẩn nhiều cột cùng lúc", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Games").locator("label").click();
         await item(page, "Channels").locator("label").click();
         expect(await headers(page)).toEqual(COLUMNS.filter((c) => c !== "Games" && c !== "Channels"));
       });
 
-      test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+      viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
         await ensureData(page);
         const before = await columnValues(page, "Rule Name");
         await columnBtn(page).click();

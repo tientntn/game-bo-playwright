@@ -24,6 +24,7 @@
 // action-ack/list (request đọc, không ảnh hưởng dữ liệu). Dữ liệu event là dữ liệu CHUNG, luôn được người khác ghi thêm khi test chạy nên test không so sánh tổng số
 // giữa 2 lần gọi API và không hard-code trace id / người dùng / topic: mọi giá trị đều lấy từ chính response.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
@@ -351,7 +352,7 @@ test.describe("Administration > Event Management", () => {
     });
     writes = watchWrites(page);
     await blockWrites(page);
-    first = await openPage(page);
+    first = await openOrReuse(page, openPage);
   });
 
   // Màn hình chỉ đọc: không được có request ghi nào
@@ -361,11 +362,12 @@ test.describe("Administration > Event Management", () => {
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề 'Event Management' (breadcrumb)", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề 'Event Management' (breadcrumb)", async ({ page }) => {
       await expect(breadcrumb(page)).toHaveText("Event Management");
     });
 
-    test("Chỉ có 1 filter Timezone (bắt buộc, dấu *) và 2 nút Search / Reset", async ({ page }) => {
+    viewTest("Chỉ có 1 filter Timezone (bắt buộc, dấu *) và 2 nút Search / Reset", async ({ page }) => {
       await expect(page.locator(".NextGen-filter-element")).toHaveCount(1);
       await expect(filterEl(page, "timezoneId")).toContainText("Timezone");
       await expect(filterEl(page, "timezoneId").locator("label").first()).toHaveText("Timezone*");
@@ -373,7 +375,7 @@ test.describe("Administration > Event Management", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Timezone là dropdown chọn 1 giá trị, mặc định là timezone của user (khớp timezoneId của request đầu)", async ({ page }) => {
+    viewTest("Timezone là dropdown chọn 1 giá trị, mặc định là timezone của user (khớp timezoneId của request đầu)", async ({ page }) => {
       await expect(filterEl(page, "timezoneId").locator(".ant-select")).toHaveCount(1);
       await expect(filterEl(page, "timezoneId").locator(".ant-select-multiple")).toHaveCount(0);
       const title = await currentTimezone(page);
@@ -384,17 +386,18 @@ test.describe("Administration > Event Management", () => {
       expect(title).toBe(tzTitle(tz));
     });
 
-    test(`Bảng cha có đủ ${COLUMNS.length} cột (kèm ô expand đầu dòng) đúng thứ tự`, async ({ page }) => {
+    viewTest(`Bảng cha có đủ ${COLUMNS.length} cột (kèm ô expand đầu dòng) đúng thứ tự`, async ({ page }) => {
       expect(await headers(page)).toEqual(HEADERS);
     });
 
-    test("Có Manage Columns; không có Add New / Export / cột chọn dòng", async ({ page }) => {
+    viewTest("Có Manage Columns; không có Add New / Export / cột chọn dòng", async ({ page }) => {
       await expect(columnBtn(page)).toBeVisible();
       await expect(page.getByRole("button", { name: /Add New/ })).toHaveCount(0);
       await expect(page.locator("button.NextGen-export-button")).toHaveCount(0);
       await expect(table(page).locator('input[type="checkbox"]')).toHaveCount(0);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Request mặc định khi mở màn hình: trang 1, 10 dòng, sort updatedAt giảm dần, filters chỉ có timezoneId", async ({ page }) => {
       const [req] = await Promise.all([page.waitForRequest(isList), page.reload()]);
       const body = bodyOf(req);
@@ -408,7 +411,7 @@ test.describe("Administration > Event Management", () => {
       expect(json.data.list.length).toBeLessThanOrEqual(10);
     });
 
-    test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+    viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
       test.skip(first.data.list.length === 0, "Không có dữ liệu");
       const shown = Math.min(10, first.data.totalCount);
       await expect(summary(page)).toHaveText(`Showing 1 - ${shown} of ${first.data.totalCount} records`);
@@ -416,7 +419,7 @@ test.describe("Administration > Event Management", () => {
       expect(first.data.list.length).toBe(shown);
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -425,6 +428,7 @@ test.describe("Administration > Event Management", () => {
       await expect(bar).toBeVisible();
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Điều hướng bằng menu: sang Geofencing rồi quay lại Event Management vẫn hiện đủ danh sách", async ({ page }) => {
       // Lưu ý: khi quay lại trong cùng phiên SPA app có thể dùng cache nên không chờ request list
       await page.locator("a[href='/admin/geofencing']").click();
@@ -1015,11 +1019,12 @@ test.describe("Administration > Event Management", () => {
 
   // ===== 9. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-    test("Popover liệt kê đủ cột của bảng cha, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột của bảng cha, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
       await columnBtn(page).click();
       await expect(columnPopover(page)).toBeVisible();
       const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items .ant-typography").allInnerTexts();
@@ -1028,7 +1033,7 @@ test.describe("Administration > Event Management", () => {
       await expect(columnPopover(page).getByRole("button")).toHaveCount(0);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Status").locator("label").click();
       expect(await headers(page)).not.toContain("Status");
@@ -1038,14 +1043,14 @@ test.describe("Administration > Event Management", () => {
       expect(await headers(page)).toEqual(HEADERS);
     });
 
-    test("Ẩn nhiều cột cùng lúc", async ({ page }) => {
+    viewTest("Ẩn nhiều cột cùng lúc", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Topic").locator("label").click();
       await item(page, "Application").locator("label").click();
       expect(await headers(page)).toEqual(HEADERS.filter((c) => c !== "Topic" && c !== "Application"));
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       await ensureData(page);
       const before = (await tableMatrix(page)).map((m) => m.cells[2]);
       await columnBtn(page).click();
@@ -1054,6 +1059,7 @@ test.describe("Administration > Event Management", () => {
       expect(after).toEqual(before);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Cấu hình cột được ghi nhớ hay không sau khi reload trang (quan sát hành vi hiện tại: KHÔNG lưu, hiện lại đủ cột)", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Status").locator("label").click();

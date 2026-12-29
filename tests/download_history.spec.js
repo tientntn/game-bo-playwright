@@ -34,6 +34,7 @@
 //    Các test này tạo bản ghi tạm ở Download History (xoá lại ngay) và gọi Export thật (tạo file CSV trên S3 của dev).
 //  - Không hard-code dữ liệu: id / file / module lấy từ response list.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp } = require("./helpers/otp");
@@ -454,7 +455,7 @@ test.describe("Download History", () => {
   test.describe("Chỉ đọc (không ghi dữ liệu thật)", () => {
     test.beforeEach(async ({ page }) => {
       await blockWrites(page);
-      await openPage(page);
+      await openOrReuse(page, openPage);
     });
 
     // Mọi test không được gửi request ghi nào ngoài danh sách được phép (và request được phép cũng không tới server thật)
@@ -464,18 +465,19 @@ test.describe("Download History", () => {
 
     // ===== 1. Hiển thị màn hình =====
     test.describe("Hiển thị mặc định", () => {
-      test("Có tiêu đề 'Download History'", async ({ page }) => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+      viewTest("Có tiêu đề 'Download History'", async ({ page }) => {
         await expect(breadcrumb(page)).toHaveText("Download History");
       });
 
-      test("Có đủ 4 filter và 2 nút Search/Reset", async ({ page }) => {
+      viewTest("Có đủ 4 filter và 2 nút Search/Reset", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-element")).toHaveCount(FILTERS.length);
         for (const [id, label] of FILTERS) await expect(filterEl(page, id), id).toContainText(label);
         await expect(searchBtn(page)).toBeVisible();
         await expect(resetBtn(page)).toBeVisible();
       });
 
-      test("Loại filter: ID là ô nhập chữ; Module / Status chọn 1 (không chọn nhiều); Time là khoảng ngày", async ({ page }) => {
+      viewTest("Loại filter: ID là ô nhập chữ; Module / Status chọn 1 (không chọn nhiều); Time là khoảng ngày", async ({ page }) => {
         await expect(filterEl(page, "downloadId").locator("input")).toHaveCount(1);
         await expect(filterEl(page, "downloadId").locator(".ant-select")).toHaveCount(0);
         for (const id of ["module", "status"]) {
@@ -485,7 +487,7 @@ test.describe("Download History", () => {
         await expect(filterEl(page, "startTime_0").locator("#startTime_dateRange")).toHaveCount(1);
       });
 
-      test("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
+      viewTest("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
         await expect(dateRangeInput(page)).toHaveValue("");
         await expect(page.locator("#downloadId")).toHaveValue("");
         for (const id of ["module", "status"]) {
@@ -493,7 +495,7 @@ test.describe("Download History", () => {
         }
       });
 
-      test(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự, có Manage Columns và nút xoá hàng loạt, không có Add New / Export`, async ({ page }) => {
+      viewTest(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự, có Manage Columns và nút xoá hàng loạt, không có Add New / Export`, async ({ page }) => {
         expect(await headers(page)).toEqual(COLUMNS);
         await expect(columnBtn(page)).toBeVisible();
         await expect(bulkDeleteBtn(page)).toBeVisible();
@@ -501,7 +503,7 @@ test.describe("Download History", () => {
         await expect(page.locator("button.NextGen-export-button")).toHaveCount(0);
       });
 
-      test("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters rỗng và có timezoneId", async ({ page }) => {
+      viewTest("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters rỗng và có timezoneId", async ({ page }) => {
         const { body, status, json } = await search(page);
         expect(status).toBe(200);
         expect(body).toMatchObject({ page: 1, pageSize: 10, sortBy: "id", sortDirection: "desc", filters: {} });
@@ -510,7 +512,7 @@ test.describe("Download History", () => {
         expect(json.data.list.length).toBeLessThanOrEqual(10);
       });
 
-      test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+      viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
         const { json } = await search(page);
         test.skip(json.data.list.length === 0, "Không có dữ liệu");
         const shown = Math.min(10, json.data.totalCount);
@@ -518,7 +520,7 @@ test.describe("Download History", () => {
         await expect(rows(page)).toHaveCount(shown);
       });
 
-      test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+      viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
         const bar = page.locator(".NextGen-filter-bar__items");
         await expect(bar).toBeVisible();
         await filterToggle(page).click();
@@ -527,7 +529,7 @@ test.describe("Download History", () => {
         await expect(bar).toBeVisible();
       });
 
-      test("Mặc định chưa chọn dòng nào: checkbox bỏ chọn và nút xoá hàng loạt bị vô hiệu", async ({ page }) => {
+      viewTest("Mặc định chưa chọn dòng nào: checkbox bỏ chọn và nút xoá hàng loạt bị vô hiệu", async ({ page }) => {
         await ensureData(page);
         await expect(table(page).locator("tbody input[type=checkbox]:checked")).toHaveCount(0);
         await expect(headerCheckbox(page)).not.toBeChecked();
@@ -1363,11 +1365,12 @@ test.describe("Download History", () => {
 
     // ===== 10. Manage Columns =====
     test.describe("Manage Columns", () => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
       // hasText dạng RegExp khớp CHÍNH XÁC tên cột
       const item = (page, name) =>
         columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-      test("Popover liệt kê đủ cột (không có cột checkbox), đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
+      viewTest("Popover liệt kê đủ cột (không có cột checkbox), đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
         await columnBtn(page).click();
         await expect(columnPopover(page)).toBeVisible();
         const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items .ant-typography").allInnerTexts();
@@ -1376,7 +1379,7 @@ test.describe("Download History", () => {
         await expect(columnPopover(page).getByRole("button")).toHaveCount(0);
       });
 
-      test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+      viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Timezone").locator("label").click();
         expect(await headers(page)).not.toContain("Timezone");
@@ -1386,7 +1389,7 @@ test.describe("Download History", () => {
         expect(await headers(page)).toEqual(COLUMNS);
       });
 
-      test("Ẩn nhiều cột cùng lúc", async ({ page }) => {
+      viewTest("Ẩn nhiều cột cùng lúc", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Timezone").locator("label").click();
         await item(page, "Created By").locator("label").click();
@@ -1395,7 +1398,7 @@ test.describe("Download History", () => {
 
       // LỖI ỨNG DỤNG (chưa xác nhận): Start Time và Created Time dùng chung 1 key cột nên bỏ chọn 1 trong 2 sẽ ẩn / hiện CẢ HAI cột
       // (popover chỉ bỏ tick cột vừa bấm, cột còn lại vẫn tick nhưng đã biến mất khỏi bảng). Test FAIL cho tới khi sửa.
-      test("Ẩn 'Created Time' chỉ ẩn đúng cột Created Time (Start Time vẫn hiển thị) và ngược lại", async ({ page }) => {
+      viewTest("Ẩn 'Created Time' chỉ ẩn đúng cột Created Time (Start Time vẫn hiển thị) và ngược lại", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Created Time").locator("label").click();
         expect(await headers(page)).toEqual(COLUMNS.filter((c) => c !== "Created Time"));
@@ -1404,7 +1407,7 @@ test.describe("Download History", () => {
         expect(await headers(page)).toEqual(COLUMNS.filter((c) => c !== "Start Time"));
       });
 
-      test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột; cột checkbox vẫn còn", async ({ page }) => {
+      viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột; cột checkbox vẫn còn", async ({ page }) => {
         await ensureData(page);
         const before = await columnValues(page, "ID");
         await columnBtn(page).click();
@@ -1414,6 +1417,7 @@ test.describe("Download History", () => {
         await expect(rowCheckbox(rowAt(page, 0))).toBeVisible();
       });
 
+      // Cần trang riêng nên không dùng viewTest
       test("Cấu hình cột KHÔNG được lưu: reload trang thì hiện lại đủ cột", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Timezone").locator("label").click();

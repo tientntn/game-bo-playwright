@@ -18,6 +18,7 @@
 //   SEG_CURRENCY (mặc định "TKN"), SEG_AGENT (mặc định "Royal Edge TKN")
 // Nếu tổ hợp này không có dữ liệu thì các test cần dữ liệu sẽ bị skip.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown } = require("./helpers/ui");
 
 const URL = "/report/segmentation-player";
@@ -403,12 +404,13 @@ function expectedSegmentFilters(c) {
 // ---------------------------------------------------------------------------
 test.describe("Report > Player Segmentation", () => {
   test.beforeEach(async ({ page }) => {
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, đủ filter bắt buộc (*) / tuỳ chọn, 2 nút Search/Reset và nút Customize Table", async ({
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, đủ filter bắt buộc (*) / tuỳ chọn, 2 nút Search/Reset và nút Customize Table", async ({
       page,
     }) => {
       await expect(breadcrumb(page)).toHaveText("Player Segmentation Report");
@@ -431,7 +433,7 @@ test.describe("Report > Player Segmentation", () => {
       await expect(customizeBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: Timezone, Settled Time = hôm nay, còn lại để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: Timezone, Settled Time = hôm nay, còn lại để trống", async ({ page }) => {
       await expect(filterEl(page, "timezoneId").locator(".ant-select-selection-item")).toContainText(
         /^\(GMT [+-]\d{2}:\d{2}\)/,
       );
@@ -449,7 +451,7 @@ test.describe("Report > Player Segmentation", () => {
       }
     });
 
-    test("Có 3 tab, mặc định là Spending Power", async ({ page }) => {
+    viewTest("Có 3 tab, mặc định là Spending Power", async ({ page }) => {
       const labels = (await page.locator("label.ant-radio-button-wrapper").allInnerTexts()).map((t) => t.trim());
       expect(labels).toEqual(TABS);
       await expect(tabBtn(page, "Spending Power")).toHaveClass(/ant-radio-button-wrapper-checked/);
@@ -457,12 +459,12 @@ test.describe("Report > Player Segmentation", () => {
       await expect(tabBtn(page, "Profile Category")).not.toHaveClass(/ant-radio-button-wrapper-checked/);
     });
 
-    test("Chưa tìm kiếm: bảng Spending Power hiển thị tiêu đề cột mặc định và trạng thái trống", async ({ page }) => {
+    viewTest("Chưa tìm kiếm: bảng Spending Power hiển thị tiêu đề cột mặc định và trạng thái trống", async ({ page }) => {
       expect(await headers(page)).toEqual(powerHeaders(DEFAULT_CUSTOM));
       await expect(page.getByText("There are no entries found").first()).toBeVisible();
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();

@@ -33,6 +33,7 @@
 //  - Không hard-code dữ liệu: master agent / agent / dòng đều lấy từ response list và dropdown.
 //  - Chưa kiểm chứng được bằng UI thật: nội dung toast khi server lỗi lúc bật / tắt công tắc (chỉ kiểm tra toast "Error" bằng response giả).
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdle, settle } = require("./helpers/ui");
 const { randomUUID } = require("crypto");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -342,7 +343,7 @@ test.describe("Game Recommendation > Settings", () => {
   test.describe("Chỉ đọc (không ghi dữ liệu thật)", () => {
     test.beforeEach(async ({ page }) => {
       await blockWrites(page);
-      await openPage(page);
+      await openOrReuse(page, openPage);
     });
 
     // Mọi test không được gửi request ghi nào ngoài danh sách được phép (và request được phép cũng không tới server thật)
@@ -352,13 +353,14 @@ test.describe("Game Recommendation > Settings", () => {
 
     // ===== 1. Hiển thị màn hình =====
     test.describe("Hiển thị mặc định", () => {
-      test("Có tiêu đề 'Settings - Agent' và 2 dòng mô tả mặc định", async ({ page }) => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+      viewTest("Có tiêu đề 'Settings - Agent' và 2 dòng mô tả mặc định", async ({ page }) => {
         await expect(breadcrumb(page)).toHaveText("Settings - Agent");
         await expect(page.getByText(MSG.intro)).toBeVisible();
         await expect(page.getByText(MSG.defaults)).toBeVisible();
       });
 
-      test("Có đủ filter Master Agent, Agent và 2 nút Search/Reset", async ({ page }) => {
+      viewTest("Có đủ filter Master Agent, Agent và 2 nút Search/Reset", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-element")).toHaveCount(2);
         await expect(filterEl(page, "masterAgentId")).toContainText("Master Agent");
         await expect(filterEl(page, "agentId")).toContainText("Agent");
@@ -366,11 +368,11 @@ test.describe("Game Recommendation > Settings", () => {
         await expect(resetBtn(page)).toBeVisible();
       });
 
-      test("Giá trị filter mặc định: để trống", async ({ page }) => {
+      viewTest("Giá trị filter mặc định: để trống", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-element .ant-select-selection-item")).toHaveCount(0);
       });
 
-      test("Master Agent và Agent là dropdown chọn 1 giá trị, có tìm kiếm và nút xoá (x)", async ({ page }) => {
+      viewTest("Master Agent và Agent là dropdown chọn 1 giá trị, có tìm kiếm và nút xoá (x)", async ({ page }) => {
         for (const id of ["masterAgentId", "agentId"]) {
           await expect(filterEl(page, id).locator(".ant-select-single"), id).toHaveCount(1);
           await expect(filterEl(page, id).locator(".ant-select-multiple"), id).toHaveCount(0);
@@ -379,7 +381,7 @@ test.describe("Game Recommendation > Settings", () => {
         }
       });
 
-      test("Có Add New + Manage Columns; không có Export, checkbox chọn dòng / thao tác hàng loạt", async ({ page }) => {
+      viewTest("Có Add New + Manage Columns; không có Export, checkbox chọn dòng / thao tác hàng loạt", async ({ page }) => {
         await expect(addBtn(page)).toBeVisible();
         await expect(columnBtn(page)).toBeVisible();
         await expect(page.locator("button.NextGen-export-button")).toHaveCount(0);
@@ -387,11 +389,11 @@ test.describe("Game Recommendation > Settings", () => {
         await expect(page.locator('.ant-table input[type="checkbox"]')).toHaveCount(0);
       });
 
-      test(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự`, async ({ page }) => {
+      viewTest(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự`, async ({ page }) => {
         expect(await headers(page)).toEqual(COLUMNS);
       });
 
-      test("Mặc định: trang 1, 10 dòng, sort id giảm dần, không gửi filter", async ({ page }) => {
+      viewTest("Mặc định: trang 1, 10 dòng, sort id giảm dần, không gửi filter", async ({ page }) => {
         const { body, status, json } = await search(page);
         expect(status).toBe(200);
         expect(body).toEqual(DEFAULT_BODY);
@@ -399,7 +401,7 @@ test.describe("Game Recommendation > Settings", () => {
         expect(json.data.list.length).toBeLessThanOrEqual(10);
       });
 
-      test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+      viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
         const { json } = await search(page);
         test.skip(json.data.list.length === 0, "Không có dữ liệu");
         const shown = Math.min(10, json.data.totalCount);
@@ -407,7 +409,7 @@ test.describe("Game Recommendation > Settings", () => {
         await expect(rows(page)).toHaveCount(shown);
       });
 
-      test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+      viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
         const bar = page.locator(".NextGen-filter-bar__items");
         await expect(bar).toBeVisible();
         await filterToggle(page).click();
@@ -1040,17 +1042,18 @@ test.describe("Game Recommendation > Settings", () => {
 
     // ===== 9. Manage Columns =====
     test.describe("Manage Columns", () => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
       // hasText dạng RegExp khớp CHÍNH XÁC tên cột
       const item = (page, name) =>
         columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-      test("Popover liệt kê đủ cột", async ({ page }) => {
+      viewTest("Popover liệt kê đủ cột", async ({ page }) => {
         await columnBtn(page).click();
         const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items").allInnerTexts();
         expect(names.map((n) => n.trim())).toEqual(COLUMNS);
       });
 
-      test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+      viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Event Announcement").locator("label").click();
         expect(await headers(page)).not.toContain("Event Announcement");
@@ -1060,7 +1063,7 @@ test.describe("Game Recommendation > Settings", () => {
         expect(await headers(page)).toEqual(COLUMNS);
       });
 
-      test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+      viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
         test.skip((await rows(page).count()) === 0, "Không có dữ liệu");
         const masters_ = await columnValues(page, "Master Agent");
         const agents_ = await columnValues(page, "Agent");

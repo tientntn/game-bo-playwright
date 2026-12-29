@@ -21,6 +21,7 @@
 // Không hard-code dữ liệu - mọi giá trị lấy từ chính dòng đầu tiên của danh sách / response dropdown.
 const fs = require("fs");
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle, settle, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
@@ -292,7 +293,7 @@ test.describe("Games > Denominations", () => {
     currenciesLoaded.catch(() => {});
     subsLoaded = page.waitForResponse(isSubCategories, { timeout: 60000 });
     subsLoaded.catch(() => {});
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // Mọi test đều không được gửi request ghi dữ liệu
@@ -302,7 +303,8 @@ test.describe("Games > Denominations", () => {
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, đủ 2 filter và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, đủ 2 filter và 2 nút Search/Reset", async ({ page }) => {
       await expect(breadcrumb(page)).toHaveText("Denomination");
       for (const [label, id] of [
         ["Currencies", "currencyIds"],
@@ -315,17 +317,17 @@ test.describe("Games > Denominations", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
       await expect(page.locator("#name")).toHaveValue("");
       await expect(filterEl(page, "currencyIds").locator(".ant-select-selection-item")).toHaveCount(0);
     });
 
-    test("Currencies là dropdown chọn nhiều, Name là ô nhập chữ", async ({ page }) => {
+    viewTest("Currencies là dropdown chọn nhiều, Name là ô nhập chữ", async ({ page }) => {
       await expect(filterEl(page, "currencyIds").locator(".ant-select-multiple")).toHaveCount(1);
       await expect(filterEl(page, "name").locator(".ant-select")).toHaveCount(0);
     });
 
-    test("Có nút Upload và Manage Columns; không có Export, Add New, checkbox chọn dòng / thao tác hàng loạt", async ({ page }) => {
+    viewTest("Có nút Upload và Manage Columns; không có Export, Add New, checkbox chọn dòng / thao tác hàng loạt", async ({ page }) => {
       await expect(uploadBtn(page)).toBeVisible();
       await expect(columnBtn(page)).toBeVisible();
       await expect(exportBtn(page)).toHaveCount(0);
@@ -334,15 +336,16 @@ test.describe("Games > Denominations", () => {
       await expect(page.locator('.ant-table input[type="checkbox"]')).toHaveCount(0);
     });
 
-    test("Có 4 tab Denom Type đúng thứ tự, mặc định chọn Slot game", async ({ page }) => {
+    viewTest("Có 4 tab Denom Type đúng thứ tự, mặc định chọn Slot game", async ({ page }) => {
       expect(await page.getByRole("tab").allInnerTexts()).toEqual(TABS.map((t) => t.name));
       await expect(activeTab(page)).toHaveText("Slot game");
     });
 
-    test(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự`, async ({ page }) => {
+    viewTest(`Bảng có đủ ${COLUMNS.length} cột đúng thứ tự`, async ({ page }) => {
       expect(await headers(page)).toEqual(COLUMNS);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Mặc định: trang 1, 10 dòng, sort Currencies tăng dần, Game Sub Category đầu tiên, không có filter", async ({ page }) => {
       const { body, json } = await search(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
@@ -357,7 +360,7 @@ test.describe("Games > Denominations", () => {
       );
     });
 
-    test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+    viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
       const { json } = await search(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       const shown = Math.min(10, json.data.totalCount);
@@ -365,7 +368,7 @@ test.describe("Games > Denominations", () => {
       await expect(rows(page)).toHaveCount(shown);
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -1105,17 +1108,18 @@ test.describe("Games > Denominations", () => {
 
   // ===== 10. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-    test("Popover liệt kê đủ cột", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột", async ({ page }) => {
       await columnBtn(page).click();
       const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items").allInnerTexts();
       expect(names.map((n) => n.trim())).toEqual(COLUMNS);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Default Denom Name").locator("label").click();
       expect(await headers(page)).not.toContain("Default Denom Name");
@@ -1125,7 +1129,7 @@ test.describe("Games > Denominations", () => {
       expect(await headers(page)).toEqual(COLUMNS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       test.skip((await rows(page).count()) === 0, "Không có dữ liệu");
       const before = await columnValues(page, "Currencies");
       await columnBtn(page).click();

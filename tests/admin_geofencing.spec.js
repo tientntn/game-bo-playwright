@@ -27,6 +27,7 @@
 //    afterEach kiểm tra mọi request ghi chỉ nhắm vào IP / id của bản ghi QA đã tạo.
 //  - Không hard-code dữ liệu: IP dùng cho test lấy từ response list.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { bodyOf, ORIGIN, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -249,7 +250,7 @@ test.describe("Administration > Geofencing", () => {
 
     test.beforeEach(async ({ page }) => {
       await blockWrites(page);
-      initial = await openPage(page);
+      initial = await openOrReuse(page, openPage);
     });
 
     // Mọi test không được gửi request ghi nào ngoài danh sách được phép (và request được phép cũng không tới server thật)
@@ -259,28 +260,30 @@ test.describe("Administration > Geofencing", () => {
 
     // ===== 1. Hiển thị màn hình =====
     test.describe("Hiển thị mặc định", () => {
-      test("Có tiêu đề 'Geofencing' (breadcrumb) và 'Geofencing Settings'", async ({ page }) => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+      viewTest("Có tiêu đề 'Geofencing' (breadcrumb) và 'Geofencing Settings'", async ({ page }) => {
         await expect(breadcrumb(page)).toHaveText("Geofencing");
         await expect(heading(page)).toHaveText("Geofencing Settings");
       });
 
-      test("Có tab 'Whitelist (N)' với N = số IP trong response và dòng mô tả", async ({ page }) => {
+      viewTest("Có tab 'Whitelist (N)' với N = số IP trong response và dòng mô tả", async ({ page }) => {
         await expect(tabTitle(page)).toHaveText(`Whitelist (${initial.length})`);
         await expect(remark(page)).toHaveText(
           "Allow whitelisted IP addresses or IP addresses from whitelisted countries to have access to BackOffice",
         );
       });
 
-      test("Có nút '+ Whitelist'", async ({ page }) => {
+      viewTest("Có nút '+ Whitelist'", async ({ page }) => {
         await expect(addBtn(page)).toBeVisible();
         await expect(addBtn(page)).toHaveText("Whitelist");
         await expect(addBtn(page)).toBeEnabled();
       });
 
-      test("Có đủ 4 cột IP Address, Country, Remark, Action đúng thứ tự", async ({ page }) => {
+      viewTest("Có đủ 4 cột IP Address, Country, Remark, Action đúng thứ tự", async ({ page }) => {
         await expect(table(page).locator("thead th")).toHaveText(COLUMNS);
       });
 
+      // Cần trang riêng nên không dùng viewTest
       test("Request danh sách khi mở màn hình: POST geofencing/ip-restrict-list với body rỗng {}", async ({ page }) => {
         const [req] = await Promise.all([page.waitForRequest(isList), page.reload()]);
         expect(bodyOf(req)).toEqual({});
@@ -291,7 +294,7 @@ test.describe("Administration > Geofencing", () => {
         expect(Array.isArray(json.data)).toBe(true);
       });
 
-      test("Không có filter, nút Search / Reset, phân trang hay Manage Columns", async ({ page }) => {
+      viewTest("Không có filter, nút Search / Reset, phân trang hay Manage Columns", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-bar")).toHaveCount(0);
         await expect(page.locator(".NextGen-filter-element")).toHaveCount(0);
         await expect(page.getByRole("button", { name: "search Search" })).toHaveCount(0);
@@ -300,10 +303,11 @@ test.describe("Administration > Geofencing", () => {
         await expect(page.locator("button.NextGen-popover-manage-column__buton")).toHaveCount(0);
       });
 
-      test("Không có cột chọn dòng (checkbox)", async ({ page }) => {
+      viewTest("Không có cột chọn dòng (checkbox)", async ({ page }) => {
         await expect(table(page).locator("input[type=checkbox]")).toHaveCount(0);
       });
 
+      // Cần trang riêng nên không dùng viewTest
       test("Điều hướng bằng menu: sang Permissions rồi quay lại Geofencing vẫn hiện đủ danh sách", async ({ page }) => {
         // Lưu ý: khi quay lại trong cùng phiên SPA app có thể dùng cache nên không chờ request list
         await page.locator("a[href='/admin/permission']").click();

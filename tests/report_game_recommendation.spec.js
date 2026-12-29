@@ -14,6 +14,7 @@
 // test KHÔNG bấm Download New để tránh xoá file cũ).
 // Không hard-code dữ liệu (game, house, agent...) - mọi giá trị đều lấy từ chính dòng đầu tiên của báo cáo.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, waitRequestsQuiet, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
@@ -357,12 +358,13 @@ async function closeDetails(page) {
 test.describe("Report > Game Recommendation", () => {
   test.beforeEach(async ({ page }) => {
     await attachOtp(page, ["download"]); // cho các test Export
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, tab General, Filter Type, đủ filter và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, tab General, Filter Type, đủ filter và 2 nút Search/Reset", async ({ page }) => {
       await expect(pageTitle(page)).toBeVisible();
       await expect(page.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
 
@@ -384,7 +386,7 @@ test.describe("Report > Game Recommendation", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: Filter Type = Day, Date Period = hôm nay, còn lại để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: Filter Type = Day, Date Period = hôm nay, còn lại để trống", async ({ page }) => {
       await expect(filterTypeEl(page).locator(".ant-select-selection-item")).toHaveText("Day");
       await expect(filterEl(page, "timezoneId").locator(".ant-select-selection-item")).toContainText(
         /^\(GMT [+-]\d{2}:\d{2}\)/,
@@ -403,13 +405,13 @@ test.describe("Report > Game Recommendation", () => {
       }
     });
 
-    test(`Bảng chính có đủ ${COLUMNS.length} cột đúng thứ tự và các nút Export / Manage Columns`, async ({ page }) => {
+    viewTest(`Bảng chính có đủ ${COLUMNS.length} cột đúng thứ tự và các nút Export / Manage Columns`, async ({ page }) => {
       expect(await headers(page)).toEqual(COLUMNS);
       await expect(exportBtn(page)).toBeVisible();
       await expect(columnBtn(page)).toBeVisible();
     });
 
-    test("Mặc định sắp xếp Date giảm dần, 10 dòng / trang", async ({ page }) => {
+    viewTest("Mặc định sắp xếp Date giảm dần, 10 dòng / trang", async ({ page }) => {
       await ensureData(page, test);
       await expect(summary(page)).toHaveText(/^Showing 1 - \d+ of /);
       expect(await rows(page).count()).toBeLessThanOrEqual(10);
@@ -419,7 +421,7 @@ test.describe("Report > Game Recommendation", () => {
       expect(dates).toEqual([...dates].sort().reverse());
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -428,7 +430,7 @@ test.describe("Report > Game Recommendation", () => {
       await expect(bar).toBeVisible();
     });
 
-    test("Có bảng tổng với 5 cột", async ({ page }) => {
+    viewTest("Có bảng tổng với 5 cột", async ({ page }) => {
       await expect(totalsTable(page)).toBeVisible();
       const heads = (await totalsTable(page).locator("thead th").allInnerTexts())
         .map((t) => t.trim())
@@ -960,6 +962,7 @@ test.describe("Report > Game Recommendation", () => {
 
   // ===== 9. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", {
@@ -967,7 +970,7 @@ test.describe("Report > Game Recommendation", () => {
       });
 
     // Popover chỉ có danh sách cột (không có tiêu đề "Column Display", không có nút Save / Reset to Default)
-    test("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
       await columnBtn(page).click();
       await expect(columnPopover(page)).toBeVisible();
 
@@ -979,7 +982,7 @@ test.describe("Report > Game Recommendation", () => {
       await expect(columnPopover(page).getByRole("button")).toHaveCount(0);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Game Code").locator("label").click();
       expect(await headers(page)).not.toContain("Game Code");
@@ -990,6 +993,7 @@ test.describe("Report > Game Recommendation", () => {
     });
 
     // Không có nút Save / Reset to Default: cấu hình cột KHÔNG được lưu, reload trang (F5) thì hiện lại đủ cột
+    // Cần trang riêng nên không dùng viewTest
     test("Cấu hình cột KHÔNG được lưu: reload trang thì hiện lại đủ cột", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Source Game Count").locator("label").click();
@@ -999,7 +1003,7 @@ test.describe("Report > Game Recommendation", () => {
       expect(await headers(page)).toEqual(COLUMNS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       await ensureData(page, test);
       const before = await columnValues(page, "Game Name");
       await columnBtn(page).click();

@@ -29,6 +29,7 @@
 //    test KHÔNG bấm Download New (tránh xoá file cũ).
 //  - Không hard-code dữ liệu: house / currency / game category / id đều lấy từ response list và dropdown; id màn hình con lấy từ icon ở dòng.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, waitTableIdle, settle, checkMenuItems } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { expectPersisted, expectRelations, pickIndexNotDefault, captureJson, captureFullList } = require("./helpers/persisted");
@@ -305,7 +306,7 @@ test.describe("Houses > Houses (danh sách)", () => {
     categoriesLoaded = page.waitForResponse(isCategoryDropdown, { timeout: 60000 });
     for (const p of [housesLoaded, currenciesLoaded, categoriesLoaded]) p.catch(() => {});
     await blockWrites(page);
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // Mọi test không được gửi request ghi nào ngoài danh sách được phép (và request được phép cũng không tới server thật)
@@ -315,7 +316,8 @@ test.describe("Houses > Houses (danh sách)", () => {
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề 'Houses', đủ 4 filter House / Currency / Game Category / Status và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề 'Houses', đủ 4 filter House / Currency / Game Category / Status và 2 nút Search/Reset", async ({ page }) => {
       await expect(breadcrumb(page)).toHaveText("Houses");
       await expect(page.locator(".NextGen-filter-element")).toHaveCount(4);
       await expect(filterEl(page, "houseIds")).toContainText("House");
@@ -326,11 +328,11 @@ test.describe("Houses > Houses (danh sách)", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
       await expect(page.locator(".NextGen-filter-element .ant-select-selection-item")).toHaveCount(0);
     });
 
-    test("House / Currency / Game Category chọn nhiều, Status chọn 1 giá trị", async ({ page }) => {
+    viewTest("House / Currency / Game Category chọn nhiều, Status chọn 1 giá trị", async ({ page }) => {
       for (const id of ["houseIds", "currencyIds", "gameCategoryIds"]) {
         await expect(filterEl(page, id).locator(".ant-select-multiple"), id).toHaveCount(1);
       }
@@ -338,18 +340,18 @@ test.describe("Houses > Houses (danh sách)", () => {
       await expect(filterEl(page, "status").locator(".ant-select-multiple")).toHaveCount(0);
     });
 
-    test("Có Add New, 2 nút thao tác hàng loạt, Export và Manage Columns", async ({ page }) => {
+    viewTest("Có Add New, 2 nút thao tác hàng loạt, Export và Manage Columns", async ({ page }) => {
       await expect(addBtn(page)).toBeVisible();
       await expect(bulkBtns(page)).toHaveCount(2);
       await expect(exportBtn(page)).toBeVisible();
       await expect(columnBtn(page)).toBeVisible();
     });
 
-    test(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự`, async ({ page }) => {
+    viewTest(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự`, async ({ page }) => {
       expect(await headers(page)).toEqual(HEADERS);
     });
 
-    test("Mặc định: trang 1, 10 dòng, sort id giảm dần, không gửi filter", async ({ page }) => {
+    viewTest("Mặc định: trang 1, 10 dòng, sort id giảm dần, không gửi filter", async ({ page }) => {
       const { body, status, json } = await search(page);
       expect(status).toBe(200);
       expect(body).toEqual(DEFAULT_BODY);
@@ -359,7 +361,7 @@ test.describe("Houses > Houses (danh sách)", () => {
       expect(ids).toEqual([...ids].sort((a, b) => b - a));
     });
 
-    test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+    viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
       const { json } = await search(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       const shown = Math.min(10, json.data.totalCount);
@@ -367,7 +369,7 @@ test.describe("Houses > Houses (danh sách)", () => {
       await expect(rows(page)).toHaveCount(shown);
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -1017,17 +1019,18 @@ test.describe("Houses > Houses (danh sách)", () => {
 
   // ===== 10. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-    test("Popover liệt kê đủ cột", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột", async ({ page }) => {
       await columnBtn(page).click();
       const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items").allInnerTexts();
       expect(names.map((n) => n.trim())).toEqual(COLUMNS);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Code").locator("label").click();
       expect(await headers(page)).not.toContain("Code");
@@ -1036,7 +1039,7 @@ test.describe("Houses > Houses (danh sách)", () => {
       expect(await headers(page)).toEqual(HEADERS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       test.skip((await rows(page).count()) === 0, "Không có dữ liệu");
       const before = await columnValues(page, "House");
       await columnBtn(page).click();
@@ -1044,6 +1047,7 @@ test.describe("Houses > Houses (danh sách)", () => {
       expect(await columnValues(page, "House")).toEqual(before);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Cấu hình cột không được lưu: tải lại trang thì hiện đủ cột", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Code").locator("label").click();

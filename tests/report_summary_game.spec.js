@@ -10,6 +10,7 @@
 // Không hard-code dữ liệu (game, currency...) - mọi giá trị đều lấy từ chính dòng đầu tiên
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, waitRequestsQuiet, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
@@ -314,12 +315,13 @@ async function exportAndCheck(page) {
 test.describe("Report > Game Summary", () => {
   test.beforeEach(async ({ page }) => {
     await attachOtp(page, ["download"]); // cho các test Export
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // ===== 1. Hiển thị màn hình (tab General) =====
   test.describe("General - Hiển thị mặc định", () => {
-    test("Có tiêu đề, 2 tab, Filter Type, đủ filter và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, 2 tab, Filter Type, đủ filter và 2 nút Search/Reset", async ({ page }) => {
       await expect(pageTitle(page)).toBeVisible();
       await expect(tab(page, "General")).toHaveAttribute("aria-selected", "true");
       await expect(tab(page, FREE_SPIN_TAB)).toHaveAttribute("aria-selected", "false");
@@ -348,7 +350,7 @@ test.describe("Report > Game Summary", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định đúng", async ({ page }) => {
+    viewTest("Giá trị filter mặc định đúng", async ({ page }) => {
       await expect(filterTypeEl(page).locator(".ant-select-selection-item")).toHaveText("Day");
       await expect(filterEl(page, "timezoneId").locator(".ant-select-selection-item")).toContainText(
         /^\(GMT [+-]\d{2}:\d{2}\)/,
@@ -377,13 +379,13 @@ test.describe("Report > Game Summary", () => {
       }
     });
 
-    test("Bảng có đủ 19 cột đúng thứ tự và các nút Export / Manage Columns", async ({ page }) => {
+    viewTest("Bảng có đủ 19 cột đúng thứ tự và các nút Export / Manage Columns", async ({ page }) => {
       expect(await headers(page)).toEqual(GENERAL_COLUMNS);
       await expect(exportBtn(page)).toBeVisible();
       await expect(columnBtn(page)).toBeVisible();
     });
 
-    test("Mặc định sắp xếp Date giảm dần, 10 dòng / trang", async ({ page }) => {
+    viewTest("Mặc định sắp xếp Date giảm dần, 10 dòng / trang", async ({ page }) => {
       await ensureData(page, test);
       await expect(summary(page)).toHaveText(/^Showing 1 - \d+ of /);
       expect(await rows(page).count()).toBeLessThanOrEqual(10);
@@ -393,7 +395,7 @@ test.describe("Report > Game Summary", () => {
       expect(dates).toEqual([...dates].sort().reverse());
     });
 
-    test("Tooltip (i) của các cột giải thích công thức", async ({ page }) => {
+    viewTest("Tooltip (i) của các cột giải thích công thức", async ({ page }) => {
       const TIPS = {
         "Total Win/Loss": "Total Win/Loss = Total Win - Total Bet",
         "Total GGR": "Total GGR = Total Bet - Total Win",
@@ -413,7 +415,7 @@ test.describe("Report > Game Summary", () => {
       }
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -422,7 +424,7 @@ test.describe("Report > Game Summary", () => {
       await expect(bar).toBeVisible();
     });
 
-    test("Có 2 bảng tổng: Summation By Currency và Conversion", async ({ page }) => {
+    viewTest("Có 2 bảng tổng: Summation By Currency và Conversion", async ({ page }) => {
       const sum = summationTable(page);
       const conv = conversionTable(page);
       await expect(sum).toBeVisible();
@@ -996,13 +998,14 @@ test.describe("Report > Game Summary", () => {
 
   // ===== 9. Manage Columns =====
   test.describe("General - Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", {
         hasText: exact(name),
       });
 
-    test("Popover liệt kê đủ cột cùng nút Reset to Default / Save", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột cùng nút Reset to Default / Save", async ({ page }) => {
       await columnBtn(page).click();
       await expect(columnPopover(page)).toContainText("Column Display");
       await expect(columnPopover(page).getByRole("button", { name: "Reset to Default" })).toBeVisible();
@@ -1014,7 +1017,7 @@ test.describe("Report > Game Summary", () => {
       expect(names.map((n) => n.trim())).toEqual(GENERAL_COLUMNS);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Game Code").locator("label").click();
       expect(await headers(page)).not.toContain("Game Code");
@@ -1024,6 +1027,7 @@ test.describe("Report > Game Summary", () => {
       expect(await headers(page)).toEqual(GENERAL_COLUMNS);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Save đóng popover và lưu cấu hình cột (giữ nguyên sau khi reload)", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Median Bet Amt").locator("label").click();
@@ -1035,6 +1039,7 @@ test.describe("Report > Game Summary", () => {
       expect(await headers(page)).toHaveLength(GENERAL_COLUMNS.length - 1);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Reset to Default khôi phục toàn bộ cột", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Game Code").locator("label").click();
@@ -1045,7 +1050,7 @@ test.describe("Report > Game Summary", () => {
       expect(await headers(page)).toEqual(GENERAL_COLUMNS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       await ensureData(page, test);
       const before = await columnValues(page, "Game Name");
       await columnBtn(page).click();

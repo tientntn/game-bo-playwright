@@ -35,6 +35,7 @@
 //  - Không hard-code dữ liệu: user / role đều lấy từ response list và dropdown; id màn hình con lấy từ icon ở dòng.
 //  - Toast của Create / Reset (nhánh response GIẢ) không phản ánh server thật; luồng "tạo user QA lần đầu" chỉ kiểm chứng khi chạy thật.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, checkMenuItems, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -422,7 +423,7 @@ test.describe("Administration > Users", () => {
   test.describe("Chỉ đọc (không ghi dữ liệu thật)", () => {
     test.beforeEach(async ({ page }) => {
       await blockWrites(page);
-      await openPage(page);
+      await openOrReuse(page, openPage);
     });
 
     // Mọi test không được gửi request ghi nào ngoài danh sách được phép (và request được phép cũng không tới server thật)
@@ -432,11 +433,12 @@ test.describe("Administration > Users", () => {
 
     // ===== 1. Hiển thị màn hình =====
     test.describe("Hiển thị mặc định", () => {
-      test("Có tiêu đề 'Users'", async ({ page }) => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+      viewTest("Có tiêu đề 'Users'", async ({ page }) => {
         await expect(breadcrumb(page)).toHaveText("Users");
       });
 
-      test("Có đủ 3 filter Username, Real Name, Status và 2 nút Search/Reset", async ({ page }) => {
+      viewTest("Có đủ 3 filter Username, Real Name, Status và 2 nút Search/Reset", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-element")).toHaveCount(3);
         await expect(filterEl(page, "usernameIds")).toContainText("Username");
         await expect(filterEl(page, "nameIds")).toContainText("Real Name");
@@ -445,11 +447,11 @@ test.describe("Administration > Users", () => {
         await expect(resetBtn(page)).toBeVisible();
       });
 
-      test("Giá trị filter mặc định: để trống", async ({ page }) => {
+      viewTest("Giá trị filter mặc định: để trống", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-element .ant-select-selection-item")).toHaveCount(0);
       });
 
-      test("Username / Real Name là dropdown chọn nhiều có tìm kiếm và nút xoá (x); Status chọn 1 giá trị", async ({ page }) => {
+      viewTest("Username / Real Name là dropdown chọn nhiều có tìm kiếm và nút xoá (x); Status chọn 1 giá trị", async ({ page }) => {
         for (const id of ["usernameIds", "nameIds"]) {
           await expect(filterEl(page, id).locator(".ant-select-multiple"), id).toHaveCount(1);
           await expect(filterEl(page, id).locator(".ant-select-show-search"), id).toHaveCount(1);
@@ -459,18 +461,18 @@ test.describe("Administration > Users", () => {
         await expect(filterEl(page, "status").locator(".ant-select-allow-clear")).toHaveCount(1);
       });
 
-      test("Có Add New, 2 nút thao tác hàng loạt, Manage Columns; không có Export", async ({ page }) => {
+      viewTest("Có Add New, 2 nút thao tác hàng loạt, Manage Columns; không có Export", async ({ page }) => {
         await expect(addBtn(page)).toBeVisible();
         await expect(bulkBtns(page)).toHaveCount(2);
         await expect(columnBtn(page)).toBeVisible();
         await expect(page.locator("button.NextGen-export-button")).toHaveCount(0);
       });
 
-      test(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự, không có cột ID`, async ({ page }) => {
+      viewTest(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự, không có cột ID`, async ({ page }) => {
         expect(await headers(page)).toEqual(HEADERS);
       });
 
-      test("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters chỉ có sasEntityId = [1]", async ({ page }) => {
+      viewTest("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters chỉ có sasEntityId = [1]", async ({ page }) => {
         const { body, status, json } = await search(page);
         expect(status).toBe(200);
         expect(body).toEqual(DEFAULT_BODY);
@@ -478,7 +480,7 @@ test.describe("Administration > Users", () => {
         expect(json.data.list.length).toBeLessThanOrEqual(10);
       });
 
-      test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+      viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
         const { json } = await search(page);
         test.skip(json.data.list.length === 0, "Không có dữ liệu");
         const shown = Math.min(10, json.data.totalCount);
@@ -486,7 +488,7 @@ test.describe("Administration > Users", () => {
         await expect(rows(page)).toHaveCount(shown);
       });
 
-      test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+      viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
         const bar = page.locator(".NextGen-filter-bar__items");
         await expect(bar).toBeVisible();
         await filterToggle(page).click();
@@ -1651,18 +1653,19 @@ test.describe("Administration > Users", () => {
 
     // ===== 12. Manage Columns =====
     test.describe("Manage Columns", () => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
       // hasText dạng RegExp khớp CHÍNH XÁC tên cột
       const item = (page, name) =>
         columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-      test("Popover liệt kê đủ cột, tất cả đang được chọn", async ({ page }) => {
+      viewTest("Popover liệt kê đủ cột, tất cả đang được chọn", async ({ page }) => {
         await columnBtn(page).click();
         const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items").allInnerTexts();
         expect(names.map((n) => n.trim())).toEqual(COLUMNS);
         await expect(columnPopover(page).locator("input[type=checkbox]:checked")).toHaveCount(COLUMNS.length);
       });
 
-      test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+      viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Roles").locator("label").click();
         expect(await headers(page)).not.toContain("Roles");
@@ -1672,7 +1675,7 @@ test.describe("Administration > Users", () => {
         expect(await headers(page)).toEqual(HEADERS);
       });
 
-      test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+      viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
         test.skip((await rows(page).count()) === 0, "Không có dữ liệu");
         const names = await columnValues(page, "Username");
         const statuses = await columnValues(page, "Status");

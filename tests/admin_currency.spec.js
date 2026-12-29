@@ -29,6 +29,7 @@
 //  - Export tạo bản ghi ở Download History; nếu file cùng filter đã tồn tại thì hộp thoại "Download Now / Download New" hiện ra và test KHÔNG bấm Download New.
 //  - Không hard-code dữ liệu: currency dùng cho test đều lấy từ response list.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -412,7 +413,7 @@ test.describe("Administration > Currency", () => {
   test.describe("Chỉ đọc (không ghi dữ liệu thật)", () => {
     test.beforeEach(async ({ page }) => {
       await blockWrites(page);
-      await openPage(page);
+      await openOrReuse(page, openPage);
     });
 
     // Mọi test không được gửi request ghi nào ngoài danh sách được phép (và request được phép cũng không tới server thật)
@@ -422,18 +423,19 @@ test.describe("Administration > Currency", () => {
 
     // ===== 1. Hiển thị màn hình =====
     test.describe("Hiển thị mặc định", () => {
-      test("Có tiêu đề 'Currency'", async ({ page }) => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+      viewTest("Có tiêu đề 'Currency'", async ({ page }) => {
         await expect(breadcrumb(page)).toHaveText("Currency");
       });
 
-      test("Có đủ 4 filter Code, Name, Sweep Stake, Status và 2 nút Search/Reset", async ({ page }) => {
+      viewTest("Có đủ 4 filter Code, Name, Sweep Stake, Status và 2 nút Search/Reset", async ({ page }) => {
         await expect(page.locator(".NextGen-filter-element")).toHaveCount(FILTERS.length);
         for (const [id, label] of FILTERS) await expect(filterEl(page, id), id).toContainText(label);
         await expect(searchBtn(page)).toBeVisible();
         await expect(resetBtn(page)).toBeVisible();
       });
 
-      test("Code / Name là ô nhập chữ; Sweep Stake và Status là dropdown chọn 1 giá trị (có nút xoá)", async ({ page }) => {
+      viewTest("Code / Name là ô nhập chữ; Sweep Stake và Status là dropdown chọn 1 giá trị (có nút xoá)", async ({ page }) => {
         for (const id of ["code", "name"]) {
           await expect(filterEl(page, id).locator("input"), id).toHaveCount(1);
           await expect(filterEl(page, id).locator(".ant-select"), id).toHaveCount(0);
@@ -445,23 +447,23 @@ test.describe("Administration > Currency", () => {
         }
       });
 
-      test("Giá trị filter mặc định: để trống", async ({ page }) => {
+      viewTest("Giá trị filter mặc định: để trống", async ({ page }) => {
         for (const id of ["code", "name"]) await expect(filterEl(page, id).locator("input")).toHaveValue("");
         await expect(page.locator(".NextGen-filter-element .ant-select-selection-item")).toHaveCount(0);
       });
 
-      test("Có nút Add New, Export, Manage Columns và 2 nút thao tác hàng loạt", async ({ page }) => {
+      viewTest("Có nút Add New, Export, Manage Columns và 2 nút thao tác hàng loạt", async ({ page }) => {
         await expect(addBtn(page)).toBeVisible();
         await expect(exportBtn(page)).toBeVisible();
         await expect(columnBtn(page)).toBeVisible();
         await expect(bulkBtns(page)).toHaveCount(2);
       });
 
-      test(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự`, async ({ page }) => {
+      viewTest(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự`, async ({ page }) => {
         expect(await headers(page)).toEqual(HEADERS);
       });
 
-      test("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters chỉ có sasEntityId = [1]", async ({ page }) => {
+      viewTest("Mặc định: trang 1, 10 dòng, sort id giảm dần, filters chỉ có sasEntityId = [1]", async ({ page }) => {
         const { body, status, json } = await search(page);
         expect(status).toBe(200);
         expect(body).toEqual(DEFAULT_BODY);
@@ -469,7 +471,7 @@ test.describe("Administration > Currency", () => {
         expect(json.data.list.length).toBeLessThanOrEqual(10);
       });
 
-      test("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+      viewTest("Dòng tóm tắt 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
         const { json } = await search(page);
         test.skip(json.data.list.length === 0, "Không có dữ liệu");
         const shown = Math.min(10, json.data.totalCount);
@@ -477,7 +479,7 @@ test.describe("Administration > Currency", () => {
         await expect(rows(page)).toHaveCount(shown);
       });
 
-      test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+      viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
         const bar = page.locator(".NextGen-filter-bar__items");
         await expect(bar).toBeVisible();
         await filterToggle(page).click();
@@ -1458,18 +1460,19 @@ test.describe("Administration > Currency", () => {
 
     // ===== 12. Manage Columns =====
     test.describe("Manage Columns", () => {
+      test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
       // hasText dạng RegExp khớp CHÍNH XÁC tên cột
       const item = (page, name) =>
         columnPopover(page).locator(".NextGen-popover-manage-column__list__items", { hasText: exact(name) });
 
-      test("Popover liệt kê đủ cột (không gồm cột checkbox), tất cả đang được chọn", async ({ page }) => {
+      viewTest("Popover liệt kê đủ cột (không gồm cột checkbox), tất cả đang được chọn", async ({ page }) => {
         await columnBtn(page).click();
         const names = await columnPopover(page).locator(".NextGen-popover-manage-column__list__items").allInnerTexts();
         expect(names.map((n) => n.trim())).toEqual(COLUMNS);
         await expect(columnPopover(page).locator("input[type=checkbox]:checked")).toHaveCount(COLUMNS.length);
       });
 
-      test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+      viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Max Payout").locator("label").click();
         expect(await headers(page)).not.toContain("Max Payout");
@@ -1479,7 +1482,7 @@ test.describe("Administration > Currency", () => {
         expect(await headers(page)).toEqual(HEADERS);
       });
 
-      test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+      viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
         test.skip((await rows(page).count()) === 0, "Không có dữ liệu");
         const codes = await columnValues(page, "Code");
         const names = await columnValues(page, "Name");
@@ -1490,6 +1493,7 @@ test.describe("Administration > Currency", () => {
         expect(await headers(page)).not.toContain("Max Payout");
       });
 
+      // Cần trang riêng nên không dùng viewTest
       test("Cấu hình cột không được lưu: tải lại trang thì hiện đủ cột", async ({ page }) => {
         await columnBtn(page).click();
         await item(page, "Max Payout").locator("label").click();

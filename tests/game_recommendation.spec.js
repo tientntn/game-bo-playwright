@@ -23,6 +23,7 @@
 //  - Không hard-code dữ liệu: game, group, priority game đều lấy từ response dropdown / danh sách.
 // Dữ liệu dev ít (~12 bản ghi) nên test phân trang dùng 10 dòng/trang; test nào cần dữ liệu mà không đủ sẽ tự skip.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, waitTableIdle, settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -281,7 +282,7 @@ test.describe("Game Recommendation > Game Recommendation (chỉ đọc)", () => 
     writes = await guardWrites(page, { block: true });
     gamesLoaded = page.waitForResponse(isGameDropdown, { timeout: 60000 });
     gamesLoaded.catch(() => {});
-    initial = await openPage(page);
+    initial = await openOrReuse(page, openPage);
   });
 
   test.afterEach(() => {
@@ -290,7 +291,8 @@ test.describe("Game Recommendation > Game Recommendation (chỉ đọc)", () => 
 
   // ===== 1. Hiển thị mặc định =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, filter Game Name và nút Search / Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, filter Game Name và nút Search / Reset", async ({ page }) => {
       await expect(breadcrumb(page)).toHaveText("Game Recommendation");
       await expect(filterEl(page, "gameName")).toContainText("Game Name");
       await expect(filterEl(page, "gameName")).toBeVisible();
@@ -299,42 +301,42 @@ test.describe("Game Recommendation > Game Recommendation (chỉ đọc)", () => 
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: để trống", async ({ page }) => {
       await expect(filterEl(page, "gameName").locator(".ant-select-selection-item")).toHaveCount(0);
     });
 
-    test("Game Name là dropdown chọn 1 giá trị có tìm kiếm", async ({ page }) => {
+    viewTest("Game Name là dropdown chọn 1 giá trị có tìm kiếm", async ({ page }) => {
       const sel = filterEl(page, "gameName");
       await expect(sel.locator(".ant-select-single.ant-select-show-search")).toHaveCount(1);
       await expect(sel.locator(".ant-select-multiple")).toHaveCount(0);
     });
 
-    test("Có Add New và Manage Columns; không có Export, checkbox chọn dòng", async ({ page }) => {
+    viewTest("Có Add New và Manage Columns; không có Export, checkbox chọn dòng", async ({ page }) => {
       await expect(addBtn(page)).toBeVisible();
       await expect(page.locator("button.NextGen-popover-manage-column__buton")).toBeVisible();
       await expect(page.locator("button.NextGen-export-button")).toHaveCount(0);
       await expect(table(page).locator('input[type="checkbox"]')).toHaveCount(0);
     });
 
-    test("Bảng có đủ cột đúng thứ tự", async ({ page }) => {
+    viewTest("Bảng có đủ cột đúng thứ tự", async ({ page }) => {
       expect(await headers(page)).toEqual(COLUMNS);
     });
 
-    test("Lần load đầu gửi body mặc định (page 1, 10 dòng, sort id giảm dần, không filter)", async () => {
+    viewTest("Lần load đầu gửi body mặc định (page 1, 10 dòng, sort id giảm dần, không filter)", async () => {
       expect(initial.body).toEqual(DEFAULT_BODY);
       const ids = list().map((g) => g.id);
       expect(ids).toEqual([...ids].sort((a, b) => b - a));
       expect(ids.length).toBeLessThanOrEqual(10);
     });
 
-    test("Dòng 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
+    viewTest("Dòng 'Showing 1 - n of N records' khớp totalCount và số dòng hiển thị", async ({ page }) => {
       needData();
       const shown = Math.min(10, total());
       await expect(summary(page)).toHaveText(`Showing 1 - ${shown} of ${total()} records`);
       await expect(rows(page)).toHaveCount(shown);
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       const btn = page.locator(".NextGen-list-layout__filter-control__filter-btn");
       await expect(bar).toBeVisible();
@@ -990,17 +992,18 @@ test.describe("Game Recommendation > Game Recommendation (chỉ đọc)", () => 
 
   // ===== 10. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     const popover = (page) => page.locator(".NextGen-popover-manage-column");
     const item = (page, name) => popover(page).locator(".NextGen-popover-manage-column__list__items").filter({ hasText: exact(name) });
     const openPopover = (page) => page.locator("button.NextGen-popover-manage-column__buton").click();
 
-    test("Popover liệt kê đủ cột", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột", async ({ page }) => {
       await openPopover(page);
       const names = await popover(page).locator(".NextGen-popover-manage-column__list__items").allInnerTexts();
       expect(names.map((n) => n.trim())).toEqual(COLUMNS);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await openPopover(page);
       await item(page, "Priority Game").locator("label").click();
       await expect.poll(() => headers(page)).toEqual(COLUMNS.filter((c) => c !== "Priority Game"));
@@ -1008,7 +1011,7 @@ test.describe("Game Recommendation > Game Recommendation (chỉ đọc)", () => 
       await expect.poll(() => headers(page)).toEqual(COLUMNS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn đúng khi ẩn bớt cột", async ({ page }) => {
       needData();
       const names = await columnValues(page, "Game Name");
       const groups = await columnValues(page, "Group Name");
@@ -1019,6 +1022,7 @@ test.describe("Game Recommendation > Game Recommendation (chỉ đọc)", () => 
       expect(await columnValues(page, "Group Name")).toEqual(groups);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Cấu hình cột không được lưu: tải lại trang thì hiện đủ cột", async ({ page }) => {
       await openPopover(page);
       await item(page, "Priority Game").locator("label").click();

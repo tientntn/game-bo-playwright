@@ -22,6 +22,7 @@
 // Không hard-code dữ liệu (code, tên game...) - mọi giá trị lấy từ chính dòng đầu tiên của danh sách; dữ liệu
 // tham chiếu khi tạo game (category, sub category, engine, currency + denom) lấy từ option / response API thật.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -594,12 +595,13 @@ test.describe("Games > Games", () => {
       sessionStorage.setItem("__game_spec_cleared", "1");
     });
     await attachOtp(page, ["download"]); // cho các test Export
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, đủ 7 filter và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, đủ 7 filter và 2 nút Search/Reset", async ({ page }) => {
       await expect(breadcrumb(page)).toHaveText("Games");
       for (const [label, id] of [
         ["Code", "code"],
@@ -617,7 +619,7 @@ test.describe("Games > Games", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: tất cả để trống", async ({ page }) => {
       for (const id of [
         "code",
         "name",
@@ -634,7 +636,7 @@ test.describe("Games > Games", () => {
       }
     });
 
-    test("Màn hình rộng: thanh filter và bảng hiển thị đầy đủ trong khung nhìn", async ({ page }) => {
+    viewTest("Màn hình rộng: thanh filter và bảng hiển thị đầy đủ trong khung nhìn", async ({ page }) => {
       expect(page.viewportSize()).toEqual({ width: 1920, height: 1080 });
       // 6 filter đầu nằm trên cùng 1 hàng (cùng toạ độ y), không bị xuống dòng
       const ys = [];
@@ -648,18 +650,18 @@ test.describe("Games > Games", () => {
       }
     });
 
-    test("Có nút Add New, 5 nút thao tác hàng loạt, Export và Manage Columns", async ({ page }) => {
+    viewTest("Có nút Add New, 5 nút thao tác hàng loạt, Export và Manage Columns", async ({ page }) => {
       await expect(addBtn(page)).toBeVisible();
       await expect(bulkBtns(page)).toHaveCount(5);
       await expect(exportBtn(page)).toBeVisible();
       await expect(columnBtn(page)).toBeVisible();
     });
 
-    test(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự`, async ({ page }) => {
+    viewTest(`Bảng có đủ ${COLUMNS.length} cột (+ cột checkbox) đúng thứ tự`, async ({ page }) => {
       expect(await headers(page)).toEqual(HEADERS);
     });
 
-    test("Mặc định 10 dòng / trang, sắp xếp mới nhất (id giảm dần) lên đầu", async ({ page }) => {
+    viewTest("Mặc định 10 dòng / trang, sắp xếp mới nhất (id giảm dần) lên đầu", async ({ page }) => {
       const { body, json } = await search(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       expect(body).toMatchObject({ page: 1, pageSize: 10, sortBy: "id", sortDirection: "desc" });
@@ -670,7 +672,7 @@ test.describe("Games > Games", () => {
       await expect(summary(page)).toHaveText(/^Showing 1 - \d+ of /);
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -1673,13 +1675,14 @@ test.describe("Games > Games", () => {
 
   // ===== 10. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", {
         hasText: exact(name),
       });
 
-    test("Popover liệt kê đủ cột", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột", async ({ page }) => {
       await columnBtn(page).click();
       const names = await columnPopover(page)
         .locator(".NextGen-popover-manage-column__list__items")
@@ -1687,7 +1690,7 @@ test.describe("Games > Games", () => {
       expect(names.map((n) => n.trim())).toEqual(COLUMNS);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Tags").locator("label").click();
       expect(await headers(page)).not.toContain("Tags");
@@ -1697,7 +1700,7 @@ test.describe("Games > Games", () => {
       expect(await headers(page)).toEqual(HEADERS);
     });
 
-    test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
+    viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       await ensureData(page, test);
       const before = await columnValues(page, "Name");
       await columnBtn(page).click();

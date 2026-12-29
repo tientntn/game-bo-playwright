@@ -15,6 +15,7 @@
 // Các test cần dữ liệu sẽ chọn "Last 90 Days" + bỏ chọn Operator (xem loadData).
 // Không hard-code dữ liệu - mọi giá trị đều lấy từ chính dòng đầu tiên của báo cáo.
 const { test, expect } = require("@playwright/test");
+const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 
@@ -301,12 +302,13 @@ function watchWrites(page) {
 test.describe("Report > Failed Operator Request", () => {
   test.beforeEach(async ({ page }) => {
     await attachOtp(page, ["download"]); // cho các test Export
-    await openPage(page);
+    await openOrReuse(page, openPage);
   });
 
   // ===== 1. Hiển thị màn hình =====
   test.describe("Hiển thị mặc định", () => {
-    test("Có tiêu đề, đủ filter và 2 nút Search/Reset", async ({ page }) => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
+    viewTest("Có tiêu đề, đủ filter và 2 nút Search/Reset", async ({ page }) => {
       await expect(breadcrumb(page)).toHaveText("Failed Operator Request");
       for (const [label, id] of [
         ["Timezone", "timezoneId"],
@@ -327,7 +329,7 @@ test.describe("Report > Failed Operator Request", () => {
       await expect(resetBtn(page)).toBeVisible();
     });
 
-    test("Giá trị filter mặc định: Timezone, Bet Time = hôm nay, còn lại để trống", async ({ page }) => {
+    viewTest("Giá trị filter mặc định: Timezone, Bet Time = hôm nay, còn lại để trống", async ({ page }) => {
       await expect(filterEl(page, "timezoneId").locator(".ant-select-selection-item")).toContainText(
         /^\(GMT [+-]\d{2}:\d{2}\)/,
       );
@@ -351,7 +353,7 @@ test.describe("Report > Failed Operator Request", () => {
       }
     });
 
-    test("Bảng khớp Manage Columns (cột checkbox + các cột trong popover), có đủ cột bắt buộc đúng thứ tự", async ({ page }) => {
+    viewTest("Bảng khớp Manage Columns (cột checkbox + các cột trong popover), có đủ cột bắt buộc đúng thứ tự", async ({ page }) => {
       const tableHeaders = await headers(page);
       const names = await manageColumnNames(page);
       checkRequiredColumns(names);
@@ -361,6 +363,7 @@ test.describe("Report > Failed Operator Request", () => {
       await expect(bulkBtn(page)).toBeVisible();
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Mặc định sắp xếp Bet Time giảm dần, 10 dòng / trang", async ({ page }) => {
       const { body } = await loadData(page, test);
       expect(body).toMatchObject({ page: 1, pageSize: 10, sortBy: "betTime", sortDirection: "desc" });
@@ -371,14 +374,14 @@ test.describe("Report > Failed Operator Request", () => {
       expect(dates).toEqual([...dates].sort().reverse());
     });
 
-    test("Tooltip (i) cạnh nút Filter giải thích điều kiện tìm kiếm", async ({ page }) => {
+    viewTest("Tooltip (i) cạnh nút Filter giải thích điều kiện tìm kiếm", async ({ page }) => {
       await page.locator(".tooltip-remark__icon").hover();
       const tip = page.locator(".ant-tooltip:not(.ant-tooltip-hidden)");
       await expect(tip).toBeVisible();
       await expect(tip).toContainText("Timezone is a mandatory field");
     });
 
-    test("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
+    viewTest("Nút Filter thu gọn / mở rộng thanh filter", async ({ page }) => {
       const bar = page.locator(".NextGen-filter-bar__items");
       await expect(bar).toBeVisible();
       await filterToggle(page).click();
@@ -387,7 +390,7 @@ test.describe("Report > Failed Operator Request", () => {
       await expect(bar).toBeVisible();
     });
 
-    test("Nút huỷ hàng loạt bị khoá khi chưa chọn dòng nào", async ({ page }) => {
+    viewTest("Nút huỷ hàng loạt bị khoá khi chưa chọn dòng nào", async ({ page }) => {
       await expect(bulkBtn(page)).toBeDisabled();
     });
   });
@@ -1007,6 +1010,7 @@ test.describe("Report > Failed Operator Request", () => {
 
   // ===== 10. Manage Columns =====
   test.describe("Manage Columns", () => {
+    test.describe.configure({ mode: "default" }); // chạy lần lượt để dùng chung 1 trang (xem helpers/shared-page.js)
     // hasText dạng RegExp khớp CHÍNH XÁC tên cột
     const item = (page, name) =>
       columnPopover(page).locator(".NextGen-popover-manage-column__list__items", {
@@ -1014,7 +1018,7 @@ test.describe("Report > Failed Operator Request", () => {
       });
 
     // Popover chỉ có danh sách cột (không có tiêu đề "Column Display", không có nút Save / Reset to Default)
-    test("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
+    viewTest("Popover liệt kê đủ cột, đều được chọn; không có nút Save / Reset to Default", async ({ page }) => {
       await columnBtn(page).click();
       await expect(columnPopover(page)).toBeVisible();
 
@@ -1024,7 +1028,7 @@ test.describe("Report > Failed Operator Request", () => {
       await expect(columnPopover(page).getByRole("button")).toHaveCount(0);
     });
 
-    test("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
+    viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       const all = await headers(page);
       await columnBtn(page).click();
       await item(page, "Retry").locator("label").click();
@@ -1036,6 +1040,7 @@ test.describe("Report > Failed Operator Request", () => {
     });
 
     // Không có nút Save / Reset to Default: cấu hình cột KHÔNG được lưu, reload trang (F5) thì hiện lại đủ cột
+    // Cần trang riêng nên không dùng viewTest
     test("Cấu hình cột KHÔNG được lưu: reload trang thì hiện lại đủ cột", async ({ page }) => {
       const all = await headers(page);
       await columnBtn(page).click();
@@ -1046,6 +1051,7 @@ test.describe("Report > Failed Operator Request", () => {
       expect(await headers(page)).toEqual(all);
     });
 
+    // Cần trang riêng nên không dùng viewTest
     test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
       await loadData(page, test);
       const before = await columnValues(page, "Round ID");
