@@ -5,7 +5,8 @@
 // nhóm vì các bước phụ thuộc nhau. Bấm Ctrl+C giữa chừng cũng chạy tiếp được. Chỉ áp dụng cho test UI (project "chromium").
 //
 // Danh sách nằm ở .continue.txt (tự tạo, tự cập nhật sau mỗi lượt, tự xoá khi hết - không cần sửa tay).
-// Báo cáo của mỗi lần chạy tiếp ở thư mục riêng test-results/phan-2, phan-3... nên không ghi đè báo cáo của phần trước.
+// Báo cáo: test-results/failures.md gộp lỗi của mọi phần (failures-reporter.js). Ảnh và báo cáo riêng của mỗi lần chạy tiếp ở
+// test-results/phan-2, phan-3...
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -25,6 +26,9 @@ const time = (ms) => new Date(ms).toLocaleTimeString("vi-VN");
 const isSessionLost = (result) => (result.errors || []).some((e) => SESSION_LOST.test(e.message || ""));
 const endOf = (result) => +new Date(result.startTime) + result.duration;
 const projectOf = (test) => test.titlePath()[1];
+// Tên đầy đủ của test, đúng định dạng 1 dòng của --test-list: "[chromium] › tests/x.spec.js › describe › tên test"
+const testId = (config, test) =>
+  [`[${projectOf(test)}]`, path.relative(config.rootDir, test.location.file).replace(/\\/g, "/"), ...test.titlePath().slice(3)].join(" › ");
 
 // Nhóm serial ngoài cùng chứa test (_parallelMode là thuộc tính nội bộ của Playwright, không có API công khai tương đương)
 function serialGroup(test) {
@@ -72,6 +76,14 @@ function load() {
   }
 }
 
+// Danh sách test còn phải chạy sau lượt này = danh sách cũ bớt các test vừa chạy + phần chưa xong của lượt này.
+// Lượt chạy tiếp TOÀN BỘ danh sách thì bỏ hẳn danh sách cũ (để test đã đổi tên / xoá không nằm lại mãi).
+function remaining(config, suite) {
+  const ran = new Set(suite.allTests().map((t) => testId(config, t)));
+  const old = process.env.CONTINUE_RUN === "all" ? [] : load().tests.filter((l) => !ran.has(l));
+  return [...new Set([...old, ...[...unfinished(suite).todo].map((t) => testId(config, t))])];
+}
+
 class ContinueReporter {
   onBegin(config, suite) {
     this.config = config;
@@ -92,23 +104,14 @@ class ContinueReporter {
     const all = this.suite.allTests().filter((t) => projectOf(t) === PROJECT);
     if (!all.some((t) => t.results.length)) return;
     const { lostAt, todo, groups } = unfinished(this.suite);
-    const line = (t) => {
-      const file = path.relative(this.config.rootDir, t.location.file).replace(/\\/g, "/");
-      return [`[${PROJECT}]`, file, ...t.titlePath().slice(3)].join(" › ");
-    };
-    // Danh sách mới = danh sách cũ bớt các test vừa chạy + phần chưa xong của lượt này.
-    // Lượt chạy tiếp TOÀN BỘ danh sách thì bỏ hẳn danh sách cũ (để test đã đổi tên / xoá không nằm lại mãi).
-    const isContinue = !!process.env.CONTINUE_RUN;
-    const old = load();
-    const ran = new Set(all.map(line));
-    const tests = [...new Set([...(process.env.CONTINUE_RUN === "all" ? [] : old.tests.filter((l) => !ran.has(l))), ...[...todo].map(line)])];
+    const tests = remaining(this.config, this.suite);
 
     if (!tests.length) {
       fs.rmSync(LIST_FILE, { force: true });
-      if (isContinue) console.log("\n✔ Đã chạy hết phần còn lại. Báo cáo lỗi của từng phần:\n" + reports().map((f) => `    ${f}`).join("\n"));
+      if (process.env.CONTINUE_RUN) console.log("\n✔ Đã chạy hết phần còn lại. Báo cáo lỗi của mọi phần: test-results/failures.md");
       return;
     }
-    const head = { lostAt: lostAt ?? old.lostAt, workers: this.config.workers };
+    const head = { lostAt: lostAt ?? load().lostAt, workers: this.config.workers };
     fs.writeFileSync(LIST_FILE, `# ${JSON.stringify(head)}\n${tests.join("\n")}\n`);
     if (!todo.size) return;
 
@@ -127,16 +130,11 @@ class ContinueReporter {
   }
 }
 
-// Các failures.md đang có: phần đầu ở test-results/, phần chạy tiếp ở test-results/phan-N/
-function partDirs() {
-  const parts = fs.existsSync(RESULTS_DIR) ? fs.readdirSync(RESULTS_DIR).filter((d) => /^phan-\d+$/.test(d)) : [];
-  return parts.sort((a, b) => a.slice(5) - b.slice(5));
+// Số thứ tự của lần chạy tiếp này: phần đầu ở test-results/, các lần chạy tiếp ở test-results/phan-2, phan-3...
+function nextPart() {
+  const dirs = fs.existsSync(RESULTS_DIR) ? fs.readdirSync(RESULTS_DIR) : [];
+  return Math.max(1, ...dirs.map((d) => +(/^phan-(\d+)$/.exec(d)?.[1] ?? 1))) + 1;
 }
-const reports = () =>
-  ["", ...partDirs()]
-    .map((d) => path.join(RESULTS_DIR, d, "failures.md"))
-    .filter((f) => fs.existsSync(f))
-    .map((f) => path.relative(process.cwd(), f).replace(/\\/g, "/"));
 
 // Phiên có dùng được để chạy tiếp không; trả về lý do nếu không
 function sessionProblem(lostAt) {
@@ -158,7 +156,7 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  const part = Math.max(1, ...partDirs().map((d) => +d.slice(5))) + 1;
+  const part = nextPart();
   const dir = path.join(RESULTS_DIR, `phan-${part}`);
   // Chạy từ bản sao vì .continue.txt được cập nhật / xoá khi lượt này kết thúc
   const list = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pw-continue-")), "list.txt");
@@ -180,6 +178,6 @@ function main() {
 }
 
 module.exports = ContinueReporter;
-module.exports.unfinished = unfinished;
+Object.assign(module.exports, { unfinished, remaining, testId });
 
 if (require.main === module) main();

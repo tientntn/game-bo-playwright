@@ -5,12 +5,16 @@
 //   - Mỗi lỗi có: màn hình, test kiểm tra gì, kết quả mong đợi vs thực tế, CÁC BƯỚC đã thực hiện (tự dịch từ log của
 //     Playwright), ảnh chụp lúc fail, và lệnh chạy lại đúng test đó.
 //
+// Chạy tiếp bằng npm run continue: test-results/failures.md gộp lỗi của mọi phần (test chạy lại thì lấy kết quả mới nhất);
+// lỗi của riêng lần chạy đó ở test-results/phan-N/failures.md. Dữ liệu để gộp nằm trong test-results/failures.json.
+//
 // Cấu hình trong playwright.config.js:  reporter: [..., ["./tests/helpers/failures-reporter.js"]]
 const fs = require("fs");
 const path = require("path");
-const { unfinished } = require("./continue-reporter");
+const { unfinished, remaining, testId } = require("./continue-reporter");
 
 const OUTPUT = process.env.FAILURES_OUTPUT || path.resolve(process.cwd(), "test-results", "failures.md"); // FAILURES_OUTPUT: chỉ để thử định dạng mà không ghi đè báo cáo thật
+const MAIN = path.resolve(process.cwd(), "test-results", "failures.md"); // báo cáo gộp của mọi lần chạy tiếp
 const MAX_STEPS = 18; // số bước gần nhất (trước chỗ lỗi) hiển thị cho mỗi test
 
 const stripAnsi = (s) => String(s || "").replace(/\u001b\[[0-9;]*m/g, "");
@@ -445,6 +449,26 @@ function screenOf(test) {
   return { screen: rest[0] || "", group: rest.slice(1, -1).join(" > "), name: rest[rest.length - 1] || test.title };
 }
 
+const dataFile = (output) => output.replace(/\.md$/, "") + ".json"; // failures.md -> failures.json
+
+function readReport(output) {
+  try {
+    return JSON.parse(fs.readFileSync(dataFile(output), "utf8"));
+  } catch {
+    return { minutes: [], failures: [], flaky: [] };
+  }
+}
+
+// Gộp báo cáo các phần trước (old) với lượt vừa chạy (cur): test có trong ran (id) thì bỏ kết quả cũ
+function merge(old, cur, ran) {
+  const keep = (f) => !ran.has(f.id);
+  return {
+    minutes: [...old.minutes, ...cur.minutes],
+    failures: [...old.failures.filter(keep), ...cur.failures],
+    flaky: [...old.flaky.filter(keep), ...cur.flaky],
+  };
+}
+
 class FailuresReporter {
   constructor() {
     this.failures = [];
@@ -456,6 +480,7 @@ class FailuresReporter {
   }
 
   onBegin(config, suite) {
+    this.config = config;
     this.suite = suite;
     this.start = Date.now();
   }
@@ -472,30 +497,72 @@ class FailuresReporter {
   }
 
   onEnd(fullResult) {
-    const baseDir = path.dirname(OUTPUT);
-    const duration = ((Date.now() - this.start) / 60000).toFixed(1);
     // Lượt chạy bị dừng giữa chừng: test bị ngắt / đỏ vì mất phiên không phải lỗi thật, sẽ chạy lại bằng npm run continue
     const { lostAt, broken, todo } = unfinished(this.suite);
     this.failures = this.failures.filter((f) => !broken.has(f.test));
-    const byCat = { known: [], assertion: [], timeout: [], network: [] };
     for (const f of this.failures) {
-      const error = (f.result.errors && f.result.errors[0]) || f.result.error;
-      f.error = error;
-      f.cat = classify(f.test, f.result, error);
-      byCat[f.cat].push(f);
+      f.error = (f.result.errors && f.result.errors[0]) || f.result.error;
+      f.cat = classify(f.test, f.result, f.error);
     }
+
+    try {
+      this.write(OUTPUT, this.reportFor(OUTPUT), { lostAt, left: todo.size });
+      if (process.env.CONTINUE_RUN) {
+        const ran = new Set(this.suite.allTests().filter((t) => t.results.length && !broken.has(t)).map((t) => testId(this.config, t)));
+        const report = merge(readReport(MAIN), this.reportFor(MAIN), ran);
+        this.write(MAIN, report, { lostAt, left: remaining(this.config, this.suite).length });
+        if (report.failures.length) console.log(`\nChi tiết các test lỗi của mọi phần (dễ đọc cho QA): ${rel(MAIN)}`);
+      } else if (this.failures.length) console.log(`\nChi tiết các test lỗi (dễ đọc cho QA): ${rel(OUTPUT)}`);
+    } catch (e) {
+      console.log("Không ghi được failures.md:", e.message);
+    }
+  }
+
+  // Dữ liệu báo cáo của lượt chạy này; link ảnh tính theo chỗ đặt báo cáo (output)
+  reportFor(output) {
+    const item = (test) => ({
+      id: testId(this.config, test),
+      file: rel(test.location.file),
+      line: test.location.line,
+      api: (test.parent?.project?.()?.name || test.titlePath()[1]) === "api",
+    });
+    return {
+      minutes: [(Date.now() - this.start) / 60000],
+      failures: this.failures.map((f) => {
+        const L = [];
+        this.renderFailure(L, f, path.dirname(output));
+        return { ...item(f.test), cat: f.cat, text: L.join("\n") };
+      }),
+      flaky: this.flaky.map(({ test }) => {
+        const { screen, name } = screenOf(test);
+        return { ...item(test), text: `${screen} > ${name}` };
+      }),
+    };
+  }
+
+  write(output, report, status) {
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    fs.writeFileSync(dataFile(output), JSON.stringify(report));
+    fs.writeFileSync(output, this.render(report, status), "utf8");
+  }
+
+  // left: số test chưa chạy (lượt bị dừng giữa chừng), lostAt: lúc mất phiên đăng nhập
+  render({ minutes, failures, flaky }, { lostAt, left }) {
+    const byCat = { known: [], assertion: [], timeout: [], network: [] };
+    for (const f of failures) byCat[f.cat].push(f);
+    const duration = minutes.reduce((a, b) => a + b, 0).toFixed(1);
 
     const L = [];
     L.push("# Báo cáo test lỗi");
     L.push("");
-    L.push(`Chạy lúc: ${new Date().toLocaleString("vi-VN")} | Thời gian: ${duration} phút | Kết quả: **${this.failures.length} test lỗi**${this.flaky.length ? `, ${this.flaky.length} test chập chờn (pass sau khi chạy lại)` : ""}`);
+    L.push(`Chạy lúc: ${new Date().toLocaleString("vi-VN")} | Thời gian: ${duration} phút${minutes.length > 1 ? ` (gộp ${minutes.length} phần)` : ""} | Kết quả: **${failures.length} test lỗi**${flaky.length ? `, ${flaky.length} test chập chờn (pass sau khi chạy lại)` : ""}`);
     L.push("");
-    if (todo.size) {
+    if (left) {
       const why = lostAt ? `mất phiên đăng nhập lúc ${new Date(lostAt).toLocaleTimeString("vi-VN")}` : "bị ngắt";
-      L.push(`> ⚠ **Lượt chạy dừng giữa chừng** (${why}): còn ${todo.size} test chưa chạy, không tính là lỗi. Chạy tiếp: \`npm run continue\`${lostAt ? " (sau khi copy session.txt mới và đóng tab BO)" : ""}.`);
+      L.push(`> ⚠ **Lượt chạy dừng giữa chừng** (${why}): còn ${left} test chưa chạy, không tính là lỗi. Chạy tiếp: \`npm run continue\`${lostAt ? " (sau khi copy session.txt mới và đóng tab BO)" : ""}.`);
       L.push("");
     }
-    if (!this.failures.length) {
+    if (!failures.length) {
       L.push("Không có test nào lỗi.");
     } else {
       L.push("| Loại | Số test | QA cần làm gì |");
@@ -522,45 +589,32 @@ class FailuresReporter {
         L.push("");
         // gom theo file spec cho dễ tìm
         const files = {};
-        for (const f of byCat[k]) (files[rel(f.test.location.file)] ||= []).push(f);
+        for (const f of byCat[k]) (files[f.file] ||= []).push(f);
         for (const [file, list] of Object.entries(files)) {
           L.push(`### ${file} (${list.length})`);
           L.push("");
-          for (const f of list) this.renderFailure(L, f, baseDir);
+          for (const f of list) L.push(f.text);
         }
       }
     }
 
-    if (this.flaky.length) {
+    if (flaky.length) {
       L.push("## Test chập chờn (fail lần đầu, pass khi chạy lại)");
       L.push("");
-      for (const { test } of this.flaky) {
-        const { screen, name } = screenOf(test);
-        L.push(`- ${rel(test.location.file)}:${test.location.line} - ${screen} > ${name}`);
-      }
+      for (const f of flaky) L.push(`- ${f.file}:${f.line} - ${f.text}`);
       L.push("");
     }
 
-    if (this.failures.length) this.renderRerun(L, this.failures, "Chạy lại tất cả test lỗi", "Sau khi chạy xong, file này được tạo lại và chỉ còn các test vẫn lỗi.");
-    if (this.flaky.length) this.renderRerun(L, this.flaky, "Chạy lại các test chập chờn", "Dùng để kiểm tra xem lỗi có lặp lại không; nếu fail thì chi tiết lỗi sẽ được ghi vào file này.");
-
-    try {
-      fs.mkdirSync(baseDir, { recursive: true });
-      fs.writeFileSync(OUTPUT, L.join("\n"), "utf8");
-      if (this.failures.length) console.log(`\nChi tiết các test lỗi (dễ đọc cho QA): ${rel(OUTPUT)}`);
-    } catch (e) {
-      console.log("Không ghi được failures.md:", e.message);
-    }
+    if (failures.length) this.renderRerun(L, failures, "Chạy lại tất cả test lỗi", "Sau khi chạy xong, file này được tạo lại và chỉ còn các test vẫn lỗi.");
+    if (flaky.length) this.renderRerun(L, flaky, "Chạy lại các test chập chờn", "Dùng để kiểm tra xem lỗi có lặp lại không; nếu fail thì chi tiết lỗi sẽ được ghi vào file này.");
+    return L.join("\n");
   }
 
   // Cuối file: lệnh chạy lại TẤT CẢ test lỗi (UI và API dùng script npm khác nhau).
   // Chọn test theo "file:dòng" thay vì -g "tên test" vì tên test có dấu nháy / ngoặc / % làm hỏng lệnh trong shell.
   renderRerun(L, items, title, hint) {
     const groups = { ui: { script: "test:ui", refs: new Set() }, api: { script: "test:api", refs: new Set() } };
-    for (const { test } of items) {
-      const project = test.parent?.project?.()?.name || test.titlePath()[1] || "";
-      groups[project === "api" ? "api" : "ui"].refs.add(`${rel(test.location.file)}:${test.location.line}`);
-    }
+    for (const f of items) groups[f.api ? "api" : "ui"].refs.add(`${f.file}:${f.line}`);
 
     L.push(`## ${title}`);
     L.push("");
