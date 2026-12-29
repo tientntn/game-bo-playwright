@@ -85,6 +85,131 @@ nhẹ rủi ro theo cách đó - vẫn tác động thật khi bật.
 `/update_status`) chuyển từ `apikey.spec.js` sang - cùng cơ chế bật/tắt, xem mục "Ảnh hưởng
 consumer thật ngoài phạm vi test (FE)" ở "Giới hạn môi trường test khác" bên dưới.
 
+## 🔒 Nghi vấn bảo mật - IDOR / phân quyền (phát hiện 2026-11-27, test tại `tests/api/security/*`)
+
+Bộ test riêng `tests/api/security/` (`security_authn.spec.js`, `security_rbac.spec.js`,
+`security_idor.spec.js`) kiểm tra authentication, RBAC và IDOR/BOLA qua API. Catalog route sinh tự
+động từ source (`security/route-catalog.json`, dựng lại bằng `node tests/api/security/gen-route-catalog.js`
+khi backend thêm route mới).
+
+**QUAN TRỌNG - phạm vi đã xác nhận thật sự (đọc kỹ trước khi coi là "bug đã confirm")**: mục 1 và 2
+dưới đây mới chỉ **tái hiện được trên checkout LOCAL của source code** (`d:\Net\bo_backend`, nhánh
+`develop`, commit `142f0c2` ngày 2026-08-14 lúc viết mục này) chạy bằng `dotnet run` trỏ vào DB dev
+dùng chung qua API thật (không phải unit test giả lập) - **CHƯA xác nhận được hành vi này đang tồn
+tại trên chính instance server đang phục vụ `dev-boapi.royaledge.io`**. Lý do chưa xác nhận được,
+không phải vì lỗ hổng không có cơ sở:
+- Không có cách nào đối chiếu commit đang chạy trên server thật với local (swagger chỉ ghi
+  `"version":"v1"`, không có endpoint build/version; local checkout có thể cũ/mới hơn bản deploy).
+- Tài khoản thật duy nhất có sẵn (`tienadmin`) hiện không có permission gọi `/user/update` trên
+  server thật, nên không tận dụng được đường khai thác này để tự kiểm chứng trên chính nó.
+- Claude Code tự chặn hành động ghi dữ liệu lên server thật (`dev-boapi.royaledge.io`) qua Bash
+  (auto-mode classifier, "Destructive or Unwanted Actions") - script tái hiện
+  (`remote_escalation.js`, dùng 1 tài khoản QA cấp House tự tạo, không đụng `tienadmin`) đã viết
+  sẵn nhưng cần người dùng tự chạy, chưa có kết quả.
+
+Vì vậy 2 mục dưới nên được đọc là **"lỗi logic đã xác nhận bằng code + tái hiện được trên 1 bản
+chạy thật của đúng code đó"**, chưa phải **"đã xác nhận đang khai thác được trên production/dev
+thật ngay lúc này"** - cần tái hiện thành công qua `remote_escalation.js` (hoặc tương đương) trên
+chính server thật mới nên coi là đã đóng (confirmed) theo đúng nghĩa.
+
+### 1. `user/update` không kiểm tra phạm vi entity của RECORD BỊ SỬA - CHỈ kiểm tra `sasEntityId` client tự khai (IDOR)
+
+`SasEntityUserService.Update` (và tương tự ở `ResetPassword`/`BindOtp`/`UnbindOtp`/`ResetOtp`) gọi:
+
+```csharp
+if (!await _sasEntityService.IsUserAllowedToModifyEntityProperties(currentSasEntityUser.SasEntityId, new List<long> { request.SasEntityId }))
+```
+
+So khớp theo `request.SasEntityId` - **field client tự gửi trong body** - thay vì
+`user.SasEntityId` (entity THẬT của user đang bị sửa, đã có sẵn ở biến `user` ngay phía trên).
+Hệ quả: user House A gọi `/user/update` trên `id` của user House B, nhưng khai `sasEntityId` =
+House A của chính mình → sửa được tên/role của user House B (nếu khai đúng `sasEntityId` của
+House B thì mới bị chặn `NOT_HAVE_PERMISSION`, tức là object thật và phạm vi thật không được dùng
+để kiểm tra, chỉ dùng giá trị trên request).
+
+**Test:** `security_idor.spec.js` › "sửa user House B bằng cách khai sasEntityId của House A".
+
+**Vá đề xuất:** so khớp bằng `user.SasEntityId` (giá trị đọc từ DB), không phải `request.SasEntityId`.
+
+### 2. `UpdateUserRole`/`user/update` không kiểm tra `roleIds` được gán có nằm trong phạm vi người gọi (tự nâng quyền)
+
+**Quan trọng - đây là 2 bước kiểm tra TÁCH BIỆT, không được nhầm làm một**: RBAC
+(`PermissionValidator`) chỉ quyết định "có được GỌI HÀM `/user/update` hay không", hoàn toàn không
+liên quan tới "role được GÁN VÀO có hợp lệ hay không". Codebase này đã có sẵn đúng pattern cho vế
+thứ hai ở nhiều nơi khác (`Update` kiểm tra entity của user bị sửa qua
+`IsUserAllowedToModifyEntityProperties`, `role/create`/`role/edit` kiểm tra entity của role) - chỉ
+riêng bước gán `roleIds` là bị bỏ sót hoàn toàn.
+
+`SasEntityUserRoleService.UpdateUserRole` ghi thẳng `request.RoleIds` vào bảng mapper, **không gọi
+`IsUserAllowedToModifyEntityProperties` cho bất kỳ role nào trong danh sách**. Hệ quả: 1 user cấp
+House, CÓ quyền gọi `/user/update` (role được cấp đủ permission theo đúng thiết kế seed - tức
+RBAC vượt qua hợp lệ, không phải lỗ hổng ở bước RBAC), tự gọi trên CHÍNH `id` của mình, thêm roleId
+của role `ADMIN_1` (gắn với entity `SuperAdmin`, gốc của toàn bộ cây hierarchy) hoặc role của 1
+House KHÁC vào `roleIds` → role mới được gán ngay lập tức. Nếu kiểm tra đúng pattern sẵn có
+(entity của role phải là chính entity người gọi hoặc hậu duệ của nó, qua `GetChildList`) thì cả 2
+trường hợp đều bị chặn tự nhiên - `SuperAdmin` không bao giờ là hậu duệ của 1 entity cấp thấp hơn,
+và House khác không nằm trong subtree của House hiện tại.
+
+**Test:** `security_idor.spec.js` › describe "tự nâng quyền qua roleIds" (2 test: gán role
+`ADMIN_1`, gán role của House khác).
+
+**Vá đề xuất:** trước khi ghi `roleIds`, lọc còn lại những role mà
+`IsUserAllowedToModifyEntityProperties(currentUser.SasEntityId, [role.SasEntityId])` trả `true`
+cho TỪNG role được gán - từ chối nếu danh sách sau lọc khác danh sách client gửi.
+
+**Đã thử xác minh lại 2 lỗ hổng trên tài khoản thật (`tienadmin`, domain
+`dev-boapi.royaledge.io` + path `/sas-web/net/api/v1` - đã xác nhận đúng qua network request bắt
+được từ trình duyệt thật) nhưng CHƯA thực hiện được**: tài khoản `tienadmin` hiện chỉ có role
+`test23456789`/`test02` (không có permission cho `/user/update` ở cấp SasEntity hiện tại), nên
+không tận dụng được đường khai thác này để tự cứu chính mình - cần 1 tài khoản THẬT khác đã có sẵn
+quyền gọi `/user/update` để tái hiện trên dữ liệu thật; việc Claude Code tự động ghi lên server
+thật bị chính nền tảng Claude Code chặn (auto-mode classifier, "Destructive or Unwanted Actions")
+nên phần tái hiện trên server thật cần người dùng tự chạy `remote_escalation.js` (xem lịch sử hội
+thoại) hoặc test tay qua Postman bằng 1 tài khoản cấp House có quyền `user/update`.
+
+### 3. `currency/list` không có `[SecurityCheckpoint]` - gọi được khi CHƯA đăng nhập
+
+`CurrencyController.List` là action DUY NHẤT trong `CurrencyController` không có attribute
+`[SecurityCheckpoint(...)]` (so với 8 action còn lại đều có) - request không kèm token vẫn nhận
+đủ danh sách currency thật (135 bản ghi lúc kiểm tra). **Test cố tình để fail đỏ** (không dùng
+`test.fail()`) trong `security_authn.spec.js` cho tới khi backend thêm checkpoint.
+
+### 4. 5 route ghi dữ liệu game chỉ có `SessionVerify`, KHÔNG có `Permission`
+
+`game/create`, `game/create/v2`, `game/update`, `game/update/v2`, `game/update-paytable`
+(`GameController.cs`) khai `[SecurityCheckpoint(SessionVerify, IpAddressSelf)]` - thiếu
+`Permission` so với pattern `Session, Permission, IpAddressSelf` của gần như mọi route khác.
+`SessionVerifyValidator` chỉ xác nhận đã qua bước 2FA, KHÔNG tra bảng `SasPermission`/role - nghĩa
+là BẤT KỲ user nào đã đăng nhập + qua OTP (bất kể role nào, kể cả role không có permission `GAME`)
+đều sửa được game. **Test cố tình để fail đỏ** trong `security_rbac.spec.js` (route có permission
+row trong DB nhưng backend không khai báo checkpoint Permission tương ứng).
+
+### 5. Một số permission row trong DB đánh dấu `isPublic=true` cho route nhạy cảm
+
+`permission/create` có 1 dòng `isPublic=true` trong bảng `sas_permission` → `PermissionValidator`
+cho qua NGAY khi có ≥1 dòng public cho URL đó (bất kể role) → **mọi user đã đăng nhập đều tự tạo
+được permission mới**, kể cả tạo 1 permission `isPublic=true` cho URL bất kỳ để tự mở khoá route
+khác (vòng lặp mở rộng). `player/kick` và `game-recommendation/setting/update` cũng đang có dòng
+public tương tự, ngoài các route đọc/dropdown hợp lý. **Test cố tình để fail đỏ** trong
+`security_rbac.spec.js` ("dòng permission public chỉ dành cho route đọc/auth/dropdown") - đây là
+vấn đề DỮ LIỆU (các dòng `sas_permission.is_public=1` sai), không phải lỗi code, nên không có 1
+chỗ sửa duy nhất - cần rà lại bảng `sas_permission` và đặt `is_public=0` cho các dòng không thuộc
+nhóm đọc/dropdown/validate/auth.
+
+### 6. Nghi vấn: kiểm tra IP phiên không đáng tin khi có Cloudflare phía trước
+
+`dev-boapi.royaledge.io` chạy sau Cloudflare (DNS trả 2 IP khác nhau tuỳ lần tra: `172.67.133.172`,
+`104.21.14.9`). `SessionValidator`/`SessionVerifyValidator` so IP request hiện tại với
+`authLog.LastLoginIp` lưu lúc login (`IpUtil.GetRequestIp`) - gọi lặp lại nhiều route (`user/view`,
+`user/list`, `house/list`, `role/list`) từ CÙNG 1 máy/IP thật thường xuyên trả `UNAUTHORIZED_USER`
+dù vừa login thành công, trong khi `user/details` (route không có checkpoint `Session`/
+`SessionVerify`) luôn ổn định. Nghi vấn `IpUtil.GetRequestIp` đang đọc IP kết nối trực tiếp
+(Cloudflare → origin, đổi theo từng request/pop) thay vì header `CF-Connecting-IP`/
+`X-Forwarded-For` (IP client thật, ổn định). Nếu đúng, cơ chế "1 phiên/IP" dùng cho bảo mật
+(`SessionValidator`) có thể bị vô hiệu hoá một phần (so sánh sai IP) khi chạy sau CDN/reverse
+proxy - **CHƯA XÁC NHẬN được bằng code** (chưa đọc `IpUtil.GetRequestIp` trong lần làm việc này),
+cần đọc lại source để xác nhận trước khi coi là bug thật.
+
 ## 2FA đã được tự động hoá
 
 `tests/api/fixtures.js` có fixture **`verifiedRequest`** (bên cạnh `authedRequest`): tự gọi
