@@ -74,6 +74,8 @@ module.exports = defineConfig({
     ["./tests/helpers/failures-reporter.js"],
     // Lưu kết quả mỗi ngày vào test-history/ (không bị ghi đè như test-results/) để đối chiếu giữa các ngày
     ["./tests/helpers/history-reporter.js"],
+    // Mất phiên giữa chừng thì dừng ngay và nhớ phần còn lại; copy session.txt mới rồi chạy tiếp bằng: npm run continue
+    ["./tests/helpers/continue-reporter.js"],
   ],
   // expect(...) fail sau 10s (mặc định 5s) - test.setTimeout() trong spec vẫn giữ nguyên cho luồng dài.
   expect: { timeout: 10_000 },

@@ -25,6 +25,11 @@ npm run test:ui:other          // player, download_history, user, user_menu
 npm run test:ui                // full (tất cả nhóm trên)
 // Chạy 1 file: npm run test:ui -- tests/report_alert.spec.js
 
+// Chạy tiếp lượt đang dở: mất phiên đăng nhập giữa chừng thì lượt chạy tự dừng (Ctrl+C cũng được).
+// Copy session.txt mới (có dòng region), Ctrl+S, đóng tab BO, rồi chạy tiếp đúng các test chưa chạy:
+npm run continue               // thêm tham số: npm run continue -- --workers=2
+// Báo cáo của mỗi lần chạy tiếp: test-results/phan-2/failures.md, phan-3... Code: tests/helpers/continue-reporter.js
+
 // Báo cáo test lỗi cho QA: sau mỗi lần chạy, mở test-results/failures.md
 // (gom theo loại: lỗi app đã biết / sai kết quả / timeout / mạng rớt; mỗi lỗi có mong đợi vs thực tế,
 //  các bước đã thực hiện, ảnh lúc fail và lệnh chạy lại). Code: tests/helpers/failures-reporter.js

@@ -3,3 +3,4 @@ node_modules
 test-results
 .playwright-mcp
 session.txt
+.continue.txt

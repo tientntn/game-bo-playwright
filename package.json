@@ -9,7 +9,8 @@
     "test:ui:master-agent": "playwright test tests/master_agent_ --project=setup --project=chromium --workers=4",
     "test:ui:agent": "playwright test tests/agent_ --project=setup --project=chromium --workers=4",
     "test:ui:dashboard": "playwright test tests/dashboard --project=setup --project=chromium --workers=4",
-    "test:ui:other": "playwright test tests/player tests/download_history tests/user --project=setup --project=chromium --workers=4"
+    "test:ui:other": "playwright test tests/player tests/download_history tests/user --project=setup --project=chromium --workers=4",
+    "continue": "node tests/helpers/continue-reporter.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0"

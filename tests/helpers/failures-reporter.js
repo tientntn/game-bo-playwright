@@ -8,6 +8,7 @@
 // Cấu hình trong playwright.config.js:  reporter: [..., ["./tests/helpers/failures-reporter.js"]]
 const fs = require("fs");
 const path = require("path");
+const { unfinished } = require("./continue-reporter");
 
 const OUTPUT = process.env.FAILURES_OUTPUT || path.resolve(process.cwd(), "test-results", "failures.md"); // FAILURES_OUTPUT: chỉ để thử định dạng mà không ghi đè báo cáo thật
 const MAX_STEPS = 18; // số bước gần nhất (trước chỗ lỗi) hiển thị cho mỗi test
@@ -454,7 +455,8 @@ class FailuresReporter {
     this.start = Date.now();
   }
 
-  onBegin() {
+  onBegin(config, suite) {
+    this.suite = suite;
     this.start = Date.now();
   }
 
@@ -472,6 +474,9 @@ class FailuresReporter {
   onEnd(fullResult) {
     const baseDir = path.dirname(OUTPUT);
     const duration = ((Date.now() - this.start) / 60000).toFixed(1);
+    // Lượt chạy bị dừng giữa chừng: test bị ngắt / đỏ vì mất phiên không phải lỗi thật, sẽ chạy lại bằng npm run continue
+    const { lostAt, broken, todo } = unfinished(this.suite);
+    this.failures = this.failures.filter((f) => !broken.has(f.test));
     const byCat = { known: [], assertion: [], timeout: [], network: [] };
     for (const f of this.failures) {
       const error = (f.result.errors && f.result.errors[0]) || f.result.error;
@@ -485,6 +490,11 @@ class FailuresReporter {
     L.push("");
     L.push(`Chạy lúc: ${new Date().toLocaleString("vi-VN")} | Thời gian: ${duration} phút | Kết quả: **${this.failures.length} test lỗi**${this.flaky.length ? `, ${this.flaky.length} test chập chờn (pass sau khi chạy lại)` : ""}`);
     L.push("");
+    if (todo.size) {
+      const why = lostAt ? `mất phiên đăng nhập lúc ${new Date(lostAt).toLocaleTimeString("vi-VN")}` : "bị ngắt";
+      L.push(`> ⚠ **Lượt chạy dừng giữa chừng** (${why}): còn ${todo.size} test chưa chạy, không tính là lỗi. Chạy tiếp: \`npm run continue\`${lostAt ? " (sau khi copy session.txt mới và đóng tab BO)" : ""}.`);
+      L.push("");
+    }
     if (!this.failures.length) {
       L.push("Không có test nào lỗi.");
     } else {
