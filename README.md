@@ -15,11 +15,11 @@ npx playwright test --workers=4 --project=setup --project=chromium
 // Chạy test theo nhóm màn hình (UI) - chỉ chạy nhóm vừa sửa, nhanh hơn chạy full (~1 giờ)
 // Server dev quá tải khi chạy nhiều worker song song nên các script dùng --workers=4.
 npm run test:ui:admin // tests/admin*\*
-npm run test:ui:game // tests/game*_
+npm run test:ui:game // tests/game*\_
 npm run test:ui:report // tests/report\__
 npm run test:ui:house // tests/house*\*
 npm run test:ui:master-agent // tests/master_agent*_
-npm run test:ui:agent // tests/agent\__
+npm run test:ui:agent // tests/agent\_\_
 npm run test:ui:dashboard // dashboard
 npm run test:ui:other // player, download_history, user, user_menu
 npm run test:ui // full (tất cả nhóm trên)
