@@ -58,7 +58,8 @@ const MANAGE_COLUMNS = ["Master Agent", "Agent", "No. of Event", "Action"];
 // Các cột có thể sort -> tên field gửi lên API (mặc định sort theo id giảm dần)
 const SORTABLE = { "Master Agent": "masterAgentName", Agent: "agentName" };
 
-const SUB_COLUMNS = ["Event Title", "Event Description", "Translated Content"];
+const SUB_COLUMNS = ["Event Title", "Event Description", "Visibility Start Date", "Visibility End Date", "Translated Content"];
+const SUB_COL = { title: 0, desc: 1, start: 2, end: 3, view: 4 };
 const MAX_TITLE = 20;
 const MAX_DESC = 60;
 const PAGE_SIZES = ["10 / page", "20 / page", "50 / page", "100 / page", "200 / page"];
@@ -256,10 +257,17 @@ async function blockWrites(page) {
   });
 }
 
+const DATE_TIME = /^\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}$/;
 // Ngày hiển thị "dd-MM-yyyy HH:mm:ss" -> ms (coi như UTC) để so sánh khoảng cách với epoch của API
 const parseDisplay = (s) => {
   const m = String(s).match(/^(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2}):(\d{2})$/);
   return m ? Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +m[6]) : null;
+};
+// Chênh lệch giữa giờ hiển thị và epoch chính là múi giờ của người dùng: phải giống nhau cho mọi ngày và là bội số 15 phút
+const expectOneTimezone = (offsets) => {
+  expect(new Set(offsets).size, "mọi ngày phải lệch cùng 1 múi giờ").toBe(1);
+  expect(Math.abs(offsets[0])).toBeLessThanOrEqual(14 * 3600 * 1000);
+  expect(offsets[0] % (15 * 60 * 1000)).toBe(0);
 };
 
 // Các thành phần của hộp thoại Add / Update Event
@@ -459,10 +467,12 @@ test.describe("Game Recommendation > Event Content", () => {
       }
     });
 
-    test("Mở rộng 1 dòng hiện bảng con (Event Title, Event Description, Translated Content) đúng dữ liệu; bấm lại thì thu gọn", async ({ page }) => {
+    test("Mở rộng 1 dòng hiện bảng con (Event Title, Event Description, Visibility Start / End Date, Translated Content) đúng dữ liệu; bấm lại thì thu gọn", async ({ page }) => {
       const { json } = await search(page);
       const list = json.data.list;
-      const i = list.findIndex((x) => x.events.length > 0);
+      // Ưu tiên dòng có sự kiện đã đặt ngày kết thúc để kiểm tra được cả cột Visibility End Date
+      const withEnd = list.findIndex((x) => x.events.some((e) => e.visibilityEndDate != null));
+      const i = withEnd >= 0 ? withEnd : list.findIndex((x) => x.events.length > 0);
       test.skip(i < 0, "Không có dòng nào có sự kiện");
       const x = list[i];
       await expect(expandBtn(page, i)).toHaveAttribute("aria-expanded", "false");
@@ -471,12 +481,24 @@ test.describe("Game Recommendation > Event Content", () => {
       await expect(subPanel(page, i)).toBeVisible();
       expect((await subPanel(page, i).locator("thead th").allInnerTexts()).map((t) => t.trim())).toEqual(SUB_COLUMNS);
       await expect(subRows(page, i)).toHaveCount(x.events.length);
+      const offsets = [];
       for (const [k, e] of x.events.entries()) {
         const cells = subRows(page, i).nth(k).locator("td");
-        expect(norm(await cells.nth(0).innerText()), `title sự kiện ${e.id}`).toBe(norm(e.title));
-        expect(norm(await cells.nth(1).innerText()), `description sự kiện ${e.id}`).toBe(norm(e.description));
-        await expect(viewBtn(cells.nth(2)), `sự kiện ${e.id}`).toBeVisible();
+        expect(norm(await cells.nth(SUB_COL.title).innerText()), `title sự kiện ${e.id}`).toBe(norm(e.title));
+        expect(norm(await cells.nth(SUB_COL.desc).innerText()), `description sự kiện ${e.id}`).toBe(norm(e.description));
+        const start = norm(await cells.nth(SUB_COL.start).innerText());
+        expect(start, `ngày bắt đầu sự kiện ${e.id}`).toMatch(DATE_TIME);
+        offsets.push(parseDisplay(start) - e.visibilityStartDate);
+        const end = norm(await cells.nth(SUB_COL.end).innerText());
+        if (e.visibilityEndDate == null) {
+          expect(end, `ngày kết thúc sự kiện ${e.id}`).toBe("-");
+        } else {
+          expect(end, `ngày kết thúc sự kiện ${e.id}`).toMatch(DATE_TIME);
+          offsets.push(parseDisplay(end) - e.visibilityEndDate);
+        }
+        await expect(viewBtn(cells.nth(SUB_COL.view)), `sự kiện ${e.id}`).toBeVisible();
       }
+      expectOneTimezone(offsets);
       await expandBtn(page, i).click();
       await expect(expandBtn(page, i)).toHaveAttribute("aria-expanded", "false");
       await expect(page.locator("tr.ant-table-expanded-row")).toHaveCount(0);
@@ -1103,20 +1125,17 @@ test.describe("Game Recommendation > Event Content", () => {
       for (const [k, e] of events.entries()) {
         const [startInput, endInput] = [dlgDates(dlgRowAt(page, k)).nth(0), dlgDates(dlgRowAt(page, k)).nth(1)];
         const start = await startInput.inputValue();
-        expect(start, `ngày bắt đầu sự kiện ${e.id}`).toMatch(/^\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}$/);
+        expect(start, `ngày bắt đầu sự kiện ${e.id}`).toMatch(DATE_TIME);
         offsets.push(parseDisplay(start) - e.visibilityStartDate);
         const end = await endInput.inputValue();
         if (e.visibilityEndDate == null) {
           expect(end, `ngày kết thúc sự kiện ${e.id}`).toBe("");
         } else {
-          expect(end, `ngày kết thúc sự kiện ${e.id}`).toMatch(/^\d{2}-\d{2}-\d{4} \d{2}:\d{2}:\d{2}$/);
+          expect(end, `ngày kết thúc sự kiện ${e.id}`).toMatch(DATE_TIME);
           offsets.push(parseDisplay(end) - e.visibilityEndDate);
         }
       }
-      // Chênh lệch giữa giờ hiển thị và epoch chính là múi giờ của người dùng: phải giống nhau cho mọi ngày và là bội số 15 phút
-      expect(new Set(offsets).size, "mọi ngày phải lệch cùng 1 múi giờ").toBe(1);
-      expect(Math.abs(offsets[0])).toBeLessThanOrEqual(14 * 3600 * 1000);
-      expect(offsets[0] % (15 * 60 * 1000)).toBe(0);
+      expectOneTimezone(offsets);
       await closeDialog(page);
     });
 
