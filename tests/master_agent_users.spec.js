@@ -501,8 +501,10 @@ test.describe("Master Agent > Users", () => {
     // phải là house CỦA master agent đó (theo masteragent/list). Bắt được lỗi server lưu / hiển thị sai cha (vd gán house mặc định). Quét tối đa 200 user.
     test("Mọi user: Master Agent và House hiển thị khớp master agent theo sasEntityId của user", async ({ page }) => {
       test.setTimeout(240000); // vài lần mở màn hình + tải danh sách trước khi tới bước lặp; staging chậm thì 30s mặc định không đủ
-      const maBySas = bySasEntityId((await captureFullList(page, "/masteragent/list", "/master-agent/entity")).data.list);
+      // Lấy danh sách user TRƯỚC master agent: master_agent_entity.spec.js chạy song song có thể tạo master agent mới giữa 2 lần lấy, lấy master agent trước thì user
+      // của master agent mới (nếu có) bị báo nhầm là không có master agent cha
       const list = (await captureFullList(page, "/user/listhierarchy", URL)).data.list;
+      const maBySas = bySasEntityId((await captureFullList(page, "/masteragent/list", "/master-agent/entity")).data.list);
       test.skip(list.length === 0, "Không có dữ liệu");
       const maRows = [];
       const houseRows = [];

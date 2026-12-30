@@ -19,7 +19,7 @@
 // Nếu tổ hợp này không có dữ liệu thì các test cần dữ liệu sẽ bị skip.
 const { test, expect } = require("@playwright/test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
-const { filterEl, resetBtn, openDropdown } = require("./helpers/ui");
+const { filterEl, resetBtn, openDropdown, REPORT_API_TIMEOUT, waitOutReportLimit } = require("./helpers/ui");
 
 const URL = "/report/segmentation-player";
 const CURRENCY = process.env.SEG_CURRENCY || "TKN";
@@ -169,6 +169,7 @@ async function waitIdle(page) {
 // Mở màn hình. Màn hình KHÔNG gọi API báo cáo khi mở (chỉ khi đã đủ filter) nên chờ thanh filter và các dropdown
 async function openPage(page) {
   test.setTimeout(90000);
+  await waitOutReportLimit(page, isAnySegment); // API của 3 tab dùng chung giới hạn số lần gọi với các báo cáo khác (xem helpers/ui.js)
   await page.goto(URL);
   // Session hết hạn -> app chuyển về /login: báo lỗi rõ ràng thay vì chờ timeout
   const redirectedToLogin = page
@@ -283,7 +284,7 @@ async function openCustomize(page) {
 async function saveCustomize(page, api = isPower) {
   const [req, res] = await Promise.all([
     page.waitForRequest(api),
-    page.waitForResponse(api),
+    page.waitForResponse(api, { timeout: REPORT_API_TIMEOUT }),
     customizeModal(page).getByRole("button", { name: "Save" }).click(),
   ]);
   await expect(customizeModal(page)).toBeHidden();
@@ -303,7 +304,7 @@ async function loadData(page, custom = DEFAULT_CUSTOM) {
 async function search(page, api = isPower) {
   const [req, res] = await Promise.all([
     page.waitForRequest(api),
-    page.waitForResponse(api),
+    page.waitForResponse(api, { timeout: REPORT_API_TIMEOUT }),
     searchBtn(page).click(),
   ]);
   await waitIdle(page);
@@ -314,7 +315,7 @@ async function search(page, api = isPower) {
 async function openTab(page, name) {
   const [req, res] = await Promise.all([
     page.waitForRequest(API_BY_TAB[name]),
-    page.waitForResponse(API_BY_TAB[name]),
+    page.waitForResponse(API_BY_TAB[name], { timeout: REPORT_API_TIMEOUT }),
     tabBtn(page, name).click(),
   ]);
   await waitIdle(page);

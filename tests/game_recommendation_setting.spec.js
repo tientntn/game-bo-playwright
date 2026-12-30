@@ -186,7 +186,12 @@ async function resetBodies(page) {
 }
 
 const headers = async (page) => (await table(page).locator("thead th").allInnerTexts()).map((t) => t.trim());
-const totalOf = async (page) => num((await summary(page).innerText()).match(/of ([\d,]+) records/)[1]);
+// Tổng số bản ghi. Bảng trống thì app không hiện dòng "Showing ..." và thanh phân trang, chỉ có 'There are no entries found' -> 0
+async function totalOf(page) {
+  await expect(summary(page).or(page.getByText(MSG.noEntries)).first()).toBeVisible();
+  if ((await summary(page).count()) === 0) return 0;
+  return num((await summary(page).innerText()).match(/of ([\d,]+) records/)[1]);
+}
 
 // Lấy toàn bộ giá trị của 1 cột (theo tên header) ở trang hiện tại
 async function columnValues(page, name) {
@@ -713,6 +718,7 @@ test.describe("Game Recommendation > Settings", () => {
     test.describe("Phân trang", () => {
       test("Ít bản ghi (1 trang): chỉ có trang 1, Previous / Next đều bị khoá", async ({ page }) => {
         const total = await totalOf(page);
+        test.skip(total === 0, "Không có dữ liệu");
         test.skip(total > 10, "Có nhiều hơn 1 trang");
         await expect(page.locator(".ant-pagination-item")).toHaveCount(1);
         await expect(page.locator(".ant-pagination-item-active")).toHaveText("1");
@@ -730,6 +736,7 @@ test.describe("Game Recommendation > Settings", () => {
       });
 
       test("Dropdown số dòng / trang có đủ 10/20/50/100/200", async ({ page }) => {
+        test.skip((await totalOf(page)) === 0, "Không có dữ liệu");
         await pageSizeSelect(page).click();
         await expect(openOptions(page)).toHaveText(PAGE_SIZES);
         await page.keyboard.press("Escape");
@@ -738,6 +745,7 @@ test.describe("Game Recommendation > Settings", () => {
       for (const size of [20, 50, 100, 200]) {
         test(`Đổi sang ${size} dòng / trang gửi pageSize=${size} và hiển thị đúng số dòng`, async ({ page }) => {
           const total = await totalOf(page);
+          test.skip(total === 0, "Không có dữ liệu");
           await pageSizeSelect(page).click();
           const { body, json } = await reloadFull(page, () =>
             openOptions(page).filter({ hasText: `${size} / page` }).click(),
@@ -747,7 +755,7 @@ test.describe("Game Recommendation > Settings", () => {
           expect(json.data.list).toHaveLength(shown);
           await expect(rows(page)).toHaveCount(shown);
           await expect(pageSizeSelect(page)).toContainText(`${size} / page`);
-          if (shown > 0) await expect(summary(page)).toHaveText(`Showing 1 - ${shown} of ${total} records`);
+          await expect(summary(page)).toHaveText(`Showing 1 - ${shown} of ${total} records`);
         });
       }
 

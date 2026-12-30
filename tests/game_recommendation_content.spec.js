@@ -24,7 +24,7 @@
 //  - Chưa kiểm chứng được bằng UI thật: toast / hành vi sau khi Save thành công và lỗi từ server (vì không được ghi dữ liệu thật).
 const { test, expect } = require("@playwright/test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
-const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdle, settle } = require("./helpers/ui");
+const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdle, settle: settleTable, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
@@ -109,11 +109,19 @@ const dialogCodeSelect = (page) => dialog(page).locator(".ant-select").first();
 // Text option của game / ngôn ngữ: "code - tên"
 const optionText = (g) => `${g.code} - ${g.label}`;
 
+// Chờ API danh sách yên hẳn rồi chờ bảng render xong: khi filter vừa đổi, Search đôi khi gửi 2 request giống nhau, request thứ 2 về muộn sẽ bị
+// bắt nhầm thành request của thao tác kế tiếp (vd Reset)
+async function settle(page) {
+  await waitRequestsQuiet(page);
+  await settleTable(page);
+}
+
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
   test.setTimeout(90000);
   const firstLoad = page.waitForResponse(isList, { timeout: 60000 });
   firstLoad.catch(() => {}); // tránh unhandled rejection khi test kết thúc sớm
+  trackRequests(page, isList); // theo dõi từ trước khi tải trang để settle chờ được request thừa
   await page.goto(URL);
   // Session hết hạn -> app chuyển về /login và không bao giờ gọi API: báo lỗi rõ ràng thay vì chờ timeout
   const redirectedToLogin = page
@@ -1070,11 +1078,11 @@ test.describe("Game Recommendation > Recommendation Content", () => {
     viewTest("Bỏ chọn 1 cột -> cột ẩn khỏi bảng, chọn lại -> hiện lại", async ({ page }) => {
       await columnBtn(page).click();
       await item(page, "Recommendation Description").locator("label").click();
-      expect(await headers(page)).not.toContain("Recommendation Description");
-      expect(await headers(page)).toHaveLength(COLUMNS.length - 1);
+      // poll: bảng vẽ lại sau khi bấm một chút, đọc ngay có lúc vẫn còn cột cũ
+      await expect.poll(() => headers(page)).toEqual(COLUMNS.filter((c) => c !== "Recommendation Description"));
 
       await item(page, "Recommendation Description").locator("label").click();
-      expect(await headers(page)).toEqual(COLUMNS);
+      await expect.poll(() => headers(page)).toEqual(COLUMNS);
     });
 
     viewTest("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {

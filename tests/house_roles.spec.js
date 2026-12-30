@@ -400,8 +400,10 @@ test.describe("House > House Roles", () => {
     // Bắt được lỗi server lưu / hiển thị sai house (vd gán house mặc định) dù API ghi trả success. Quét tối đa 200 role.
     test("Mọi role: House hiển thị khớp house theo entityId của role", async ({ page }) => {
       test.setTimeout(240000); // vài lần mở màn hình + tải danh sách trước khi tới bước lặp; staging chậm thì 30s mặc định không đủ
-      const houseBySas = bySasEntityId((await captureFullList(page, "/house/list", "/house/entity")).data.list);
+      // Lấy danh sách role TRƯỚC house: house_entity.spec.js chạy song song có thể tạo house mới giữa 2 lần lấy, lấy house trước thì role của house mới bị báo nhầm
+      // là không có house cha
       const list = (await captureFullList(page, "/role/listhierarchy", URL)).data.list;
+      const houseBySas = bySasEntityId((await captureFullList(page, "/house/list", "/house/entity")).data.list);
       test.skip(list.length === 0, "Không có dữ liệu");
       const rows = list.map((x) => ({
         label: `Role id ${x.id} "${x.code}"`,

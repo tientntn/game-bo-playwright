@@ -464,8 +464,10 @@ test.describe("Agent > Agent Roles", () => {
     // master agent và house CỦA agent đó (theo agent/list). Bắt được lỗi server lưu / hiển thị sai cha. Quét tối đa 200 role.
     test("Mọi role: Agent, Master Agent và House hiển thị khớp agent theo entityId của role", async ({ page }) => {
       test.setTimeout(240000); // vài lần mở màn hình + tải danh sách trước khi tới bước lặp; staging chậm thì 30s mặc định không đủ
-      const agentBySas = bySasEntityId((await captureFullList(page, "/agent/list", "/agent/entity")).data.list);
+      // Lấy danh sách role TRƯỚC agent: agent_entity.spec.js chạy song song có thể tạo agent (kèm role "<code>_admin") giữa 2 lần lấy,
+      // lấy agent trước thì role mới sẽ bị báo nhầm là không có agent cha
       const list = (await captureFullList(page, "/role/listhierarchy", URL)).data.list;
+      const agentBySas = bySasEntityId((await captureFullList(page, "/agent/list", "/agent/entity")).data.list);
       test.skip(list.length === 0, "Không có dữ liệu");
       const groups = [];
       for (const [name, pick, shown, expectedOf] of [
