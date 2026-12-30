@@ -5,8 +5,8 @@
 // nhóm vì các bước phụ thuộc nhau. Bấm Ctrl+C giữa chừng cũng chạy tiếp được. Chỉ áp dụng cho test UI (project "chromium").
 //
 // Danh sách nằm ở .continue.txt (tự tạo, tự cập nhật sau mỗi lượt, tự xoá khi hết - không cần sửa tay).
-// Báo cáo: test-results/failures.md gộp lỗi của mọi phần (failures-reporter.js). Ảnh và báo cáo riêng của mỗi lần chạy tiếp ở
-// test-results/phan-2, phan-3...
+// Báo cáo và ảnh của mọi phần nằm chung trong test-results/: failures.md gộp lỗi của mọi phần (failures-reporter.js), ảnh của phần trước không
+// bị xoá (xem outputDir trong playwright.config.js). Thời gian từng test: timings.json (phần 1), timings-2.json, timings-3.json...
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -16,6 +16,7 @@ const { readSessionEntries } = require("./session");
 const PROJECT = "chromium";
 const LIST_FILE = path.resolve(process.cwd(), ".continue.txt");
 const RESULTS_DIR = path.resolve(process.cwd(), "test-results");
+const TMP_DIR = path.join(RESULTS_DIR, ".continue-tmp"); // outputDir của tiến trình chính khi chạy tiếp (playwright.config.js)
 const SESSION_FILE = path.resolve(process.cwd(), "playwright/.auth/session.txt");
 const SESSION_LOST = /Bị chuyển về \/login/; // lỗi mà hàm mở màn hình của mọi spec báo khi phiên không còn dùng được
 const STOP_AFTER = 2; // 2 test khác nhau cùng báo thì mới coi là mất phiên
@@ -130,10 +131,10 @@ class ContinueReporter {
   }
 }
 
-// Số thứ tự của lần chạy tiếp này: phần đầu ở test-results/, các lần chạy tiếp ở test-results/phan-2, phan-3...
+// Số thứ tự của lần chạy tiếp này: phần đầu ghi timings.json, các lần chạy tiếp ghi timings-2.json, timings-3.json...
 function nextPart() {
-  const dirs = fs.existsSync(RESULTS_DIR) ? fs.readdirSync(RESULTS_DIR) : [];
-  return Math.max(1, ...dirs.map((d) => +(/^phan-(\d+)$/.exec(d)?.[1] ?? 1))) + 1;
+  const files = fs.existsSync(RESULTS_DIR) ? fs.readdirSync(RESULTS_DIR) : [];
+  return Math.max(1, ...files.map((f) => +(/^timings-(\d+)\.json$/.exec(f)?.[1] ?? 1))) + 1;
 }
 
 // Phiên có dùng được để chạy tiếp không; trả về lý do nếu không
@@ -157,23 +158,21 @@ function main() {
     return;
   }
   const part = nextPart();
-  const dir = path.join(RESULTS_DIR, `phan-${part}`);
   // Chạy từ bản sao vì .continue.txt được cập nhật / xoá khi lượt này kết thúc
   const list = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pw-continue-")), "list.txt");
   fs.copyFileSync(LIST_FILE, list);
-  console.log(`Chạy tiếp ${tests.length} test (phần ${part}), báo cáo ở ${path.relative(process.cwd(), dir).replace(/\\/g, "/")}/`);
-  const args = ["test", `--test-list=${list}`, `--project=${PROJECT}`, `--output=${dir}`];
+  console.log(`Chạy tiếp ${tests.length} test (phần ${part}), báo cáo gộp vào test-results/failures.md`);
+  const args = ["test", `--test-list=${list}`, `--project=${PROJECT}`];
   if (workers) args.push(`--workers=${workers}`);
   const { status } = spawnSync(process.execPath, [require.resolve("@playwright/test/cli"), ...args, ...process.argv.slice(2)], {
     stdio: "inherit",
     env: {
       ...process.env,
       CONTINUE_RUN: process.argv.length > 2 ? "some" : "all", // có tham số thêm thì có thể chỉ chạy 1 phần danh sách
-      FAILURES_OUTPUT: path.join(dir, "failures.md"),
-      PLAYWRIGHT_JSON_OUTPUT_FILE: path.join(dir, "timings.json"),
+      PLAYWRIGHT_JSON_OUTPUT_FILE: path.join(RESULTS_DIR, `timings-${part}.json`),
     },
   });
-  fs.rmSync(path.dirname(list), { recursive: true, force: true });
+  for (const dir of [path.dirname(list), TMP_DIR]) fs.rmSync(dir, { recursive: true, force: true });
   process.exitCode = status ?? 1;
 }
 

@@ -61,6 +61,10 @@ module.exports = defineConfig({
   // Các nhóm CRUD vẫn tuần tự nhờ test.describe.configure({ mode: "serial" }) trong từng spec.
   // Project "api" bắt buộc --workers=1 (xem script test:api) nên không bị ảnh hưởng.
   fullyParallel: true,
+  // Playwright xoá sạch outputDir mỗi khi bắt đầu chạy, không có tuỳ chọn tắt. Việc xoá do tiến trình chính làm, còn ảnh / trace do worker ghi
+  // (worker nạp lại file config này và có TEST_WORKER_INDEX), nên khi chạy tiếp (npm run continue) cho tiến trình chính xoá 1 thư mục tạm:
+  // ảnh của các phần trước còn nguyên, ảnh mới vẫn vào test-results/. Đừng thêm --output khi chạy tiếp: cờ đó ghi đè dòng này.
+  outputDir: process.env.CONTINUE_RUN && !process.env.TEST_WORKER_INDEX ? "test-results/.continue-tmp" : "test-results",
   // Thêm response-reporter.js bên cạnh "list" mặc định - reporter này in ra terminal
   // toàn bộ request/response của các lần gọi apiPost() khi 1 test tests/api/* fail,
   // để dễ kiểm tra lỗi API mà không cần mở HTML report (xem tests/api/helpers/api-client.js).

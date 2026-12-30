@@ -5,8 +5,8 @@
 //   - Mỗi lỗi có: màn hình, test kiểm tra gì, kết quả mong đợi vs thực tế, CÁC BƯỚC đã thực hiện (tự dịch từ log của
 //     Playwright), ảnh chụp lúc fail, và lệnh chạy lại đúng test đó.
 //
-// Chạy tiếp bằng npm run continue: test-results/failures.md gộp lỗi của mọi phần (test chạy lại thì lấy kết quả mới nhất);
-// lỗi của riêng lần chạy đó ở test-results/phan-N/failures.md. Dữ liệu để gộp nằm trong test-results/failures.json.
+// Chạy tiếp bằng npm run continue: test-results/failures.md gộp lỗi của mọi phần (test chạy lại thì lấy kết quả mới nhất).
+// Dữ liệu để gộp nằm trong test-results/failures.json.
 //
 // Cấu hình trong playwright.config.js:  reporter: [..., ["./tests/helpers/failures-reporter.js"]]
 const fs = require("fs");
@@ -14,7 +14,6 @@ const path = require("path");
 const { unfinished, remaining, testId } = require("./continue-reporter");
 
 const OUTPUT = process.env.FAILURES_OUTPUT || path.resolve(process.cwd(), "test-results", "failures.md"); // FAILURES_OUTPUT: chỉ để thử định dạng mà không ghi đè báo cáo thật
-const MAIN = path.resolve(process.cwd(), "test-results", "failures.md"); // báo cáo gộp của mọi lần chạy tiếp
 const MAX_STEPS = 18; // số bước gần nhất (trước chỗ lỗi) hiển thị cho mỗi test
 
 const stripAnsi = (s) => String(s || "").replace(/\u001b\[[0-9;]*m/g, "");
@@ -506,13 +505,16 @@ class FailuresReporter {
     }
 
     try {
-      this.write(OUTPUT, this.reportFor(OUTPUT), { lostAt, left: todo.size });
-      if (process.env.CONTINUE_RUN) {
+      const continued = !!process.env.CONTINUE_RUN;
+      let report = this.reportFor(OUTPUT);
+      let left = todo.size;
+      if (continued) {
         const ran = new Set(this.suite.allTests().filter((t) => t.results.length && !broken.has(t)).map((t) => testId(this.config, t)));
-        const report = merge(readReport(MAIN), this.reportFor(MAIN), ran);
-        this.write(MAIN, report, { lostAt, left: remaining(this.config, this.suite).length });
-        if (report.failures.length) console.log(`\nChi tiết các test lỗi của mọi phần (dễ đọc cho QA): ${rel(MAIN)}`);
-      } else if (this.failures.length) console.log(`\nChi tiết các test lỗi (dễ đọc cho QA): ${rel(OUTPUT)}`);
+        report = merge(readReport(OUTPUT), report, ran);
+        left = remaining(this.config, this.suite).length;
+      }
+      this.write(OUTPUT, report, { lostAt, left });
+      if (report.failures.length) console.log(`\nChi tiết các test lỗi${continued ? " của mọi phần" : ""} (dễ đọc cho QA): ${rel(OUTPUT)}`);
     } catch (e) {
       console.log("Không ghi được failures.md:", e.message);
     }
