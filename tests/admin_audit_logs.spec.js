@@ -10,9 +10,11 @@
 //    Entity ("entities", dropdown chọn NHIỀU, gửi tên entity của API: ["GameInfo"]), Applied To ("appliedTo", input, khớp 1 phần, không phân biệt hoa thường).
 //    Filter rỗng thì KHÔNG gửi key đó lên API. Request luôn có filters.timezoneId (backend trả VALIDATION_FAILED nếu thiếu).
 //    Time KHÔNG bắt buộc: xoá đi rồi Search thì lấy log của mọi ngày; nhưng Reset hoặc reload thì Time quay về hôm nay. Vì hôm nay có thể chưa có / có rất ít log,
-//    các test cần dữ liệu xoá Time trước (clearTime / searchAllTime).
+//    các test cần dữ liệu xoá Time trước (clearTime / searchAllTime / showAllLogs).
 //  - Backend giới hạn POST log 15 lần / 60 giây (đo trên dev 28/12/2026, các worker dùng chung 1 tài khoản nên chung giới hạn; quá thì trả RATE_LIMIT_EXCEEDED): file này chạy trên 1 worker và
-//    tự chờ khi chạm giới hạn (continueWithinRateLimit) nên chạy hết mất hơn 10 phút. Khi thêm test, hạn chế gọi Search thừa.
+//    tự chờ khi chạm giới hạn (continueWithinRateLimit), nên thời gian chạy phụ thuộc số lần gọi API danh sách. POST log/view không bị giới hạn (đo 31/12/2026).
+//    Khi thêm test: chỉ cần có sẵn dữ liệu trên bảng thì dùng showAllLogs (dùng lại response đã tải, không tốn lượt); chính lần Search đó
+//    là thứ cần kiểm tra thì dùng searchAllTime / search (luôn gọi API thật).
 //  - Bảng 8 cột: Time / User Name / Action Type / Module / Entity / Applied To / IP Address / Changes. Chỉ cột Time sort được (asc -> desc -> về mặc định id desc, cả 3 lần đều gọi API).
 //    Cột Action Type là các tag (1 log có thể có nhiều action, vd Update + Default + Create). Cột Changes là nút "Details" mở modal "Changes" (log/view) gồm bảng Field / Old Value / New Value.
 //  - Manage Columns: chỉ có checkbox ẩn / hiện cột (KHÔNG có nút Save / Reset to Default) và KHÔNG được lưu lại sau khi reload.
@@ -191,6 +193,43 @@ async function settle(page) {
   await settleScoped(page);
 }
 
+// ----- Dùng lại danh sách đã tải -----
+// Hầu hết test bắt đầu bằng 2 lần gọi API danh sách giống hệt nhau (lần load đầu khi mở màn hình, và Search với Time để trống) chỉ để có dữ liệu.
+// Trong 2 bước chuẩn bị đó (prepare), request có nội dung giống hệt 1 request trước được trả lại response THẬT đã nhận, không gọi lại server.
+// Ngoài prepare, mọi request đều gọi server thật.
+// Dữ liệu dùng lại có thể cũ vài phút: test so sánh 2 lần gọi hoặc dựa vào tổng số bản ghi thì phải tự Search lại.
+const REUSE_MS = 3 * 60 * 1000;
+const received = new Map(); // nội dung request -> { at, response } của lần gọi thành công gần nhất
+const preparing = new WeakSet(); // các trang đang ở bước chuẩn bị
+
+async function prepare(page, action) {
+  preparing.add(page);
+  try {
+    return await action();
+  } finally {
+    preparing.delete(page);
+  }
+}
+
+async function answerList(page, route) {
+  const request = route.request();
+  const key = JSON.stringify(bodyOf(request));
+  const saved = received.get(key);
+  if (preparing.has(page) && saved && Date.now() - saved.at < REUSE_MS) return route.fulfill(saved.response);
+
+  await continueWithinRateLimit(route);
+  try {
+    const res = await request.response();
+    const body = await res.text();
+    if (JSON.parse(body).status !== "success") return;
+    // body đã được giải nén nên bỏ 2 header mô tả bản nén
+    const { "content-encoding": _encoding, "content-length": _length, ...headers } = res.headers();
+    received.set(key, { at: Date.now(), response: { status: res.status(), headers, body } });
+  } catch {
+    // Trang đã đóng hoặc tải lại trước khi đọc xong: không lưu, lần sau gọi server
+  }
+}
+
 // Mở màn hình và chờ lần load đầu tiên (default filter) xong
 async function openPage(page) {
   test.setTimeout(Math.max(test.info().timeout, 300000)); // gồm cả thời gian chờ hết giới hạn số lần gọi API
@@ -330,11 +369,14 @@ async function clearTime(page) {
   await expect(dateRangeInput(page)).toHaveValue("");
 }
 
-// Xoá Time rồi Search. Trả về như search().
+// Xoá Time rồi Search (gọi API thật). Trả về như search().
 async function searchAllTime(page) {
   await clearTime(page);
   return search(page);
 }
+
+// Như searchAllTime nhưng dùng lại response đã tải nếu có: dành cho test chỉ cần có sẵn dữ liệu trên bảng
+const showAllLogs = (page) => prepare(page, () => searchAllTime(page));
 
 // Khoảng Time mặc định: cả ngày hôm nay theo múi giờ của TRÌNH DUYỆT (không phải theo filter Timezone) - ["28-12-2026 00:00:00", "28-12-2026 23:59:59"]
 const todayRange = (page) =>
@@ -364,7 +406,7 @@ async function ensureData(page) {
 
 // Đặt 200 dòng / trang rồi trả về { list (response API), matrix (các ô trên bảng) } của trang 1
 async function loadFirst200(page) {
-  await searchAllTime(page);
+  await showAllLogs(page);
   await ensureData(page);
   await pageSizeSelect(page).click();
   const { json } = await reloadFull(page, () => openOptions(page).filter({ hasText: "200 / page" }).click());
@@ -390,7 +432,7 @@ async function blockWrites(page) {
   await page.route(/boapi/, (route) => {
     const r = route.request();
     if (r.method() === "POST" && !READ.test(r.url())) return route.abort();
-    if (isList(r) || isView(r)) return continueWithinRateLimit(route);
+    if (isList(r)) return answerList(page, route);
     return route.continue();
   });
 }
@@ -467,7 +509,7 @@ test.describe("Administration > Audit Logs", () => {
     });
     writes = watchWrites(page);
     await blockWrites(page);
-    await openOrReuse(page, openPage);
+    await prepare(page, () => openOrReuse(page, openPage));
   });
 
   // Màn hình chỉ đọc: không được có request ghi nào
@@ -550,7 +592,7 @@ test.describe("Administration > Audit Logs", () => {
   // ===== 2. Dữ liệu bảng =====
   test.describe("Dữ liệu bảng", () => {
     test("Mỗi dòng khớp response API (Time, User Name, Action Type, Module, Entity, Applied To, IP)", async ({ page }) => {
-      const { json } = await searchAllTime(page);
+      const { json } = await showAllLogs(page);
       const list = json.data.list;
       test.skip(list.length === 0, "Không có dữ liệu");
       await expect(rows(page)).toHaveCount(list.length);
@@ -627,7 +669,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Mặc định sắp xếp theo id giảm dần và id không trùng nhau", async ({ page }) => {
-      const { json } = await searchAllTime(page);
+      const { json } = await showAllLogs(page);
       test.skip(json.data.list.length < 2, "Không đủ dữ liệu");
       const ids = json.data.list.map((x) => x.id);
       expect(ids).toEqual([...ids].sort((a, b) => b - a));
@@ -635,7 +677,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Cột Changes: mỗi dòng có đúng 1 nút Details", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       await ensureData(page);
       const n = await rows(page).count();
       for (let i = 0; i < n; i++) await expect(detailsBtn(cellAt(page, i, COL.changes)), `dòng ${i + 1}`).toHaveCount(1);
@@ -647,7 +689,7 @@ test.describe("Administration > Audit Logs", () => {
     test("Bấm Details gọi log/view đúng id, hiện modal 'Changes' với tiêu đề Module:Applied To và bảng Field / Old Value / New Value", async ({
       page,
     }) => {
-      const { json } = await searchAllTime(page);
+      const { json } = await showAllLogs(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       const x = json.data.list[0];
       const data = await openDetails(page, 0, x.id);
@@ -661,7 +703,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Đóng modal bằng nút (x)", async ({ page }) => {
-      const { json } = await searchAllTime(page);
+      const { json } = await showAllLogs(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       await openDetails(page, 0, json.data.list[0].id);
       await modal(page).locator(".ant-modal-close").click();
@@ -669,7 +711,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Đóng modal bằng phím Esc (sau khi click tiêu đề modal để có focus)", async ({ page }) => {
-      const { json } = await searchAllTime(page);
+      const { json } = await showAllLogs(page);
       test.skip(json.data.list.length === 0, "Không có dữ liệu");
       await openDetails(page, 0, json.data.list[0].id);
       await modal(page).locator(".ant-modal-title").click();
@@ -678,7 +720,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Mở modal của dòng khác thì hiển thị đúng dòng đó (gửi log/view theo id của dòng)", async ({ page }) => {
-      const { json } = await searchAllTime(page);
+      const { json } = await showAllLogs(page);
       test.skip(json.data.list.length < 2, "Không đủ dữ liệu");
       const x = json.data.list[1];
       const data = await openDetails(page, 1, x.id);
@@ -746,7 +788,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Tìm theo User Name (không phân biệt hoa/thường, khớp một phần)", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       await ensureData(page);
       const user = (await columnValues(page, "User Name"))[0];
       const part = user.slice(0, Math.max(3, user.length - 2)).toUpperCase();
@@ -760,7 +802,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Tìm theo Applied To (không phân biệt hoa/thường, khớp một phần)", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       await ensureData(page);
       const target = (await columnValues(page, "Applied To"))[0];
       const part = target.slice(0, Math.max(3, target.length - 2)).toLowerCase();
@@ -788,7 +830,7 @@ test.describe("Administration > Audit Logs", () => {
     }
 
     test("Lọc theo Module (giá trị của dòng đầu) gửi đúng tên module và mọi dòng khớp", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       await ensureData(page);
       const module = (await columnValues(page, "Module"))[0];
       await selectOption(page, "module", moduleOption(module));
@@ -802,7 +844,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Lọc theo Entity (giá trị của dòng đầu) gửi đúng entity và mọi dòng khớp", async ({ page }) => {
-      const { json: before } = await searchAllTime(page);
+      const { json: before } = await showAllLogs(page);
       test.skip(before.data.list.length === 0, "Không có dữ liệu");
       // Bảng và option hiển thị tên có dấu cách ("Game Paytable"), API dùng tên liền ("GamePaytable")
       const code = before.data.list[0].entity;
@@ -854,7 +896,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Kết hợp nhiều filter cùng lúc (AND)", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       await ensureData(page);
       const [user, module] = await Promise.all(["User Name", "Module"].map((c) => columnValues(page, c).then((v) => v[0])));
       await typeFilter(page, "username", user);
@@ -879,7 +921,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Đổi Timezone: gửi timezoneId mới và Time của cùng 1 log lệch đúng bằng chênh lệch múi giờ", async ({ page }) => {
-      const before = await searchAllTime(page);
+      const before = await searchAllTime(page); // không dùng showAllLogs: 2 lần gọi phải sát nhau mới có log chung để so sánh
       test.skip(before.json.data.list.length === 0, "Không có dữ liệu");
       const currentTitle = await currentTimezone(page);
       // Chọn múi giờ không có DST khác với múi giờ hiện tại
@@ -1006,7 +1048,7 @@ test.describe("Administration > Audit Logs", () => {
     test("Reset xoá toàn bộ filter đã chọn, đưa Timezone và Time (hôm nay) về mặc định và gửi lại request mặc định", async ({ page }) => {
       const defaultTz = await currentTimezone(page);
       const defaultTime = (await todayRange(page)).join(" - ");
-      const defaultBody = (await search(page)).body;
+      const defaultBody = (await prepare(page, () => search(page))).body;
 
       await selectOption(page, "module", "Users");
       await selectOption(page, "entities", "User");
@@ -1033,22 +1075,22 @@ test.describe("Administration > Audit Logs", () => {
   // ===== 7. Phân trang =====
   test.describe("Phân trang", () => {
     test.beforeEach(async ({ page }) => {
-      await searchAllTime(page); // mặc định chỉ có log hôm nay -> lấy log của mọi ngày
+      await showAllLogs(page); // mặc định chỉ có log hôm nay -> lấy log của mọi ngày
       const total = await totalOf(page);
       test.skip(total <= 20, `Chỉ có ${total} bản ghi, không đủ để test phân trang`);
     });
 
     test("Chuyển sang trang 2 rồi quay lại trang 1", async ({ page }) => {
-      const page1 = await rows(page).allInnerTexts();
-
       const body2 = await reloadBy(page, () => page.locator(".ant-pagination-item-2").click());
       expect(body2.page).toBe(2);
       await expect(summary(page)).toHaveText(/^Showing 11 - 20 of /);
-      expect(await rows(page).allInnerTexts()).not.toEqual(page1);
+      const page2 = await rows(page).allInnerTexts();
 
       const body1 = await reloadBy(page, () => page.locator(".ant-pagination-item-1").click());
       expect(body1.page).toBe(1);
       await expect(summary(page)).toHaveText(/^Showing 1 - 10 of /);
+      // So 2 trang vừa tải sát nhau, không so với trang 1 lúc đầu (có thể là dữ liệu dùng lại, xem showAllLogs)
+      expect(await rows(page).allInnerTexts()).not.toEqual(page2);
     });
 
     test("Nút Next / Previous", async ({ page }) => {
@@ -1065,6 +1107,7 @@ test.describe("Administration > Audit Logs", () => {
     });
 
     test("Nhảy tới trang cuối: dòng tóm tắt và số dòng hiển thị khớp response", async ({ page }) => {
+      await search(page); // cần tổng số bản ghi mới nhất: log ghi thêm có thể làm trang cuối đổi
       const lastItem = page.locator(".ant-pagination-item").last();
       const lastPage = Number(await lastItem.innerText());
       const { body, json } = await reloadFull(page, () => lastItem.click());
@@ -1129,7 +1172,7 @@ test.describe("Administration > Audit Logs", () => {
   // ===== 8. Sắp xếp =====
   test.describe("Sắp xếp", () => {
     test("Sort cột Time: tăng dần -> giảm dần -> về mặc định (id giảm dần)", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       test.skip((await rows(page).count()) < 2, "Không đủ dữ liệu để kiểm tra thứ tự");
       const header = th(page, "Time");
       const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -1202,7 +1245,7 @@ test.describe("Administration > Audit Logs", () => {
 
     // Cần trang riêng nên không dùng viewTest
     test("Dữ liệu các cột còn lại vẫn hiển thị đúng khi ẩn bớt cột", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       await ensureData(page);
       const before = await columnValues(page, "User Name");
       await columnBtn(page).click();
@@ -1216,7 +1259,7 @@ test.describe("Administration > Audit Logs", () => {
       await item(page, "Entity").locator("label").click();
       expect(await headers(page)).not.toContain("Entity");
 
-      await openPage(page); // reload
+      await prepare(page, () => openPage(page)); // reload
       expect(await headers(page)).toEqual(COLUMNS);
     });
   });
@@ -1224,7 +1267,7 @@ test.describe("Administration > Audit Logs", () => {
   // ===== 10. Ghi nhớ filter =====
   test.describe("Ghi nhớ filter", () => {
     test("Filter được ghi nhớ sau khi reload trang", async ({ page }) => {
-      await searchAllTime(page);
+      await showAllLogs(page);
       await ensureData(page);
       const [user, module, entity] = await Promise.all(["User Name", "Module", "Entity"].map((c) => columnValues(page, c).then((v) => v[0])));
       await typeFilter(page, "username", user);
