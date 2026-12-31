@@ -28,7 +28,7 @@
 //      * afterEach kiểm tra mọi request ghi chỉ nhắm vào currency QA này (currency/update.id, currency/deactivate.ids = [id QA]; currency/create chỉ với code QAUI...).
 //  - Export tạo bản ghi ở Download History; nếu file cùng filter đã tồn tại thì hộp thoại "Download Now / Download New" hiện ra và test KHÔNG bấm Download New.
 //  - Không hard-code dữ liệu: currency dùng cho test đều lấy từ response list.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
@@ -177,7 +177,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

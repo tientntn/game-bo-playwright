@@ -44,8 +44,9 @@ Mỗi màn hình = 1 file `tests/<tên>.spec.js`. Trả lời user bằng **ti�
   - `--list` dùng để kiểm tra cú pháp và đếm test.
 - Test chạy song song nhiều worker được (cùng token, cùng IP nên không bị logout).
 - **Session**: chromium dùng storageState dựng từ `playwright/.auth/session.txt` (localStorage dump, cột cách nhau bằng TAB).
-  Backend chỉ cho **1 session / tài khoản**, token sống ~1 giờ. Đăng nhập ở bất kỳ đâu (kể cả MCP browser) sẽ làm session.txt hết hạn
-  → test báo "Bị chuyển về /login". **Tuyệt đối không tự đăng nhập**; báo user đăng nhập lại.
+  Token sống ~1 giờ, spec tự gia hạn cho mọi worker nhờ `test` của `tests/helpers/base-test.js` (xem `session-renew.js`) - spec UI **không** import `test` từ `@playwright/test`.
+  Backend chỉ cho **1 session / tài khoản**. Đăng nhập ở bất kỳ đâu (kể cả MCP browser) sẽ làm session.txt hết hạn
+  → test báo "Bị chuyển về /login". **Tuyệt đối không tự đăng nhập**; báo user chạy `npm run login`.
 - `playwright.config.js` lọc cookie (bỏ key `iconify*` và giá trị > 600 ký tự) để header Cookie không phình ~11KB gây lỗi 500. Không sửa phần này.
 - File trong repo có thể dùng CRLF: khi sửa bằng script phải xử lý `\r\n` (đừng `indexOf("\n\n")`). Ưu tiên dùng công cụ Edit.
 
@@ -158,7 +159,7 @@ Khi đã Submit tạo dữ liệu (cả lúc khám phá bằng MCP / script lẫ
 Header comment (tiếng Việt): URL màn hình, lệnh chạy, test chỉ đọc hay có thao tác ghi, bản ghi nào được tạo / sửa / xoá và cách dọn lại, ghi chú Export.
 
 ```js
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test"); // không dùng @playwright/test: thiếu phần tự gia hạn phiên
 test.use({ viewport: { width: 1920, height: 1080 } }); // khi màn hình cần rộng
 
 const URL = "/report/alert";

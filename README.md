@@ -9,6 +9,12 @@ npx playwright install
 
 npx playwright test --ui
 
+// Đăng nhập BO, ghi playwright/.auth/session.txt (không cần copy từ DevTools nữa):
+// Chrome mở ra -> nhập tài khoản, bấm Login, qua captcha -> thấy màn nhập mã 2FA thì ĐÓNG cửa sổ -> script tự làm phần còn lại.
+// Khi chạy test, token hết hạn (khoảng 1 giờ) được tự gia hạn cho mọi worker. Khoảng 12 giờ, hoặc khi có người đăng nhập cùng tài khoản, thì phải đăng nhập lại.
+// Cần trong .env: BO_APP_KEY (VITE_APP_KEY của FE) và BO_OTP_SECRET / API_OTP_SECRET (secret 2FA).
+npm run login
+
 Test nhanh
 npx playwright test --workers=4 --project=setup --project=chromium
 
@@ -25,8 +31,10 @@ npm run test:ui:other // player, download_history, user, user_menu
 npm run test:ui // full (tất cả nhóm trên)
 // Chạy 1 file: npm run test:ui -- tests/report_alert.spec.js
 
-// Chạy tiếp lượt đang dở: mất phiên đăng nhập giữa chừng thì lượt chạy tự dừng (Ctrl+C cũng được).
-// Copy session.txt mới (có dòng region), Ctrl+S, đóng tab BO, rồi chạy tiếp đúng các test chưa chạy:
+// Chạy tiếp lượt đang dở (Ctrl+C cũng được). Từ 2 test bị đẩy về /login thì hỏi server xem phiên còn dùng được không:
+// - còn dùng được (server lỗi tạm thời lúc gia hạn): lượt chạy tiếp tục.
+// - mất phiên: lượt chạy tự dừng, đăng nhập lại (npm run login) rồi chạy tiếp đúng các test chưa chạy.
+// Test đỏ đúng lúc token hết hạn chưa tính là lỗi (không có trong failures.md), lệnh này cũng chạy lại các test đó:
 npm run continue
 
 // API tests (tests/api) - test cho AlizeGames.BO.API (D:\Net\bo_backend\AlizeGames.BO.API)

@@ -31,7 +31,7 @@
 //      * Test tạo trùng Name / Code với role có sẵn: server từ chối (ROLE_NAME_EXIST / ROLE_CODE_EXIST) nên không ghi gì.
 //      * afterEach kiểm tra mọi request ghi chỉ nhắm vào role QA này (role/edit có id = id role QA; role/create chỉ với name / code của role QA).
 //  - Không hard-code dữ liệu: role / quyền đều lấy từ response list và dropdown.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
@@ -166,7 +166,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

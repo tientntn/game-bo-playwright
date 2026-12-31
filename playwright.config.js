@@ -21,7 +21,7 @@ const boDomain = process.env.BO_DOMAIN || "dev-bo.royaledge.io";
 // coi là gọi sai IP (UNAUTHORIZED_USER) dù token còn hợp lệ.
 const apiBaseURL = process.env.API_BASE_URL || "http://127.0.0.1:5000";
 
-// File này chứa nguyên khối bạn copy từ DevTools > Application > Local Storage
+// File này do `npm run login` ghi, hoặc là nguyên khối bạn copy từ DevTools > Application > Local Storage
 // (mỗi dòng dạng "TÊN_KEY<TAB>GIÁ_TRỊ", paste y nguyên, không cần format lại)
 const sessionDumpPath = path.resolve(__dirname, "playwright/.auth/session.txt");
 
@@ -78,7 +78,7 @@ module.exports = defineConfig({
     ["./tests/helpers/failures-reporter.js"],
     // Lưu kết quả mỗi ngày vào test-history/ (không bị ghi đè như test-results/) để đối chiếu giữa các ngày
     ["./tests/helpers/history-reporter.js"],
-    // Mất phiên giữa chừng thì dừng ngay và nhớ phần còn lại; copy session.txt mới rồi chạy tiếp bằng: npm run continue
+    // Mất phiên giữa chừng thì dừng ngay và nhớ phần còn lại; đăng nhập lại (npm run login) rồi chạy tiếp bằng: npm run continue
     ["./tests/helpers/continue-reporter.js"],
   ],
   // expect(...) fail sau 10s (mặc định 5s) - test.setTimeout() trong spec vẫn giữ nguyên cho luồng dài.

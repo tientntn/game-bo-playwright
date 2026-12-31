@@ -17,7 +17,7 @@
 // Dữ liệu mẫu (Currency + Agent có người chơi) cấu hình được bằng biến môi trường:
 //   SEG_CURRENCY (mặc định "TKN"), SEG_AGENT (mặc định "Royal Edge TKN")
 // Nếu tổ hợp này không có dữ liệu thì các test cần dữ liệu sẽ bị skip.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, REPORT_API_TIMEOUT, waitOutReportLimit } = require("./helpers/ui");
 
@@ -179,7 +179,7 @@ async function openPage(page) {
   const ready = expect(page.locator(".NextGen-filter-bar")).toBeVisible({ timeout: 60000 }).then(() => false);
   if (await Promise.race([ready, redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   await expect(filterEl(page, "currencyId")).toBeVisible();

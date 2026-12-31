@@ -11,7 +11,7 @@
 // ở các hộp thoại, không bấm Delete / Add New: chỉ đi qua các bước bằng Next / Previous, sửa thử trên form rồi
 // rời trang (Cancel) và kiểm tra không có request ghi dữ liệu nào được gửi đi.
 // Test chạy với màn hình RỘNG (1920x1080).
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { dialog } = require("./helpers/ui");
 
 test.use({ viewport: { width: 1920, height: 1080 } });
@@ -117,7 +117,7 @@ async function openUpdate(page) {
     .catch(() => false);
   if (await Promise.race([listRes.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   const list = (await (await listRes).json()).data.list;

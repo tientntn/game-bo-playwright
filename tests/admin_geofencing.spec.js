@@ -26,7 +26,7 @@
 //    Màn hình CÓ chức năng xoá nên mỗi test tự tạo IP QA rồi xoá bằng UI trong finally; afterAll quét thêm 1 lần các IP QA còn sót (chỉ các IP do chính lần chạy này tạo).
 //    afterEach kiểm tra mọi request ghi chỉ nhắm vào IP / id của bản ghi QA đã tạo.
 //  - Không hard-code dữ liệu: IP dùng cho test lấy từ response list.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { bodyOf, ORIGIN, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
@@ -132,7 +132,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   const res = await firstLoad;

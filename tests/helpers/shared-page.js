@@ -15,7 +15,7 @@
 // Sau mỗi viewTest, trang được đóng popover rồi so với lúc mới mở (readView). Khác (vd còn cột bị ẩn) hoặc test fail thì đóng hẳn
 // trang, test sau nhận trang + phiên mới, nên test không ảnh hưởng nhau và fail không lây.
 // Tắt để quay về mỗi test 1 trang: SHARED_PAGE=false trong .env.
-const { test: base } = require("@playwright/test");
+const { test: base } = require("./base-test");
 
 const SHARED_PAGE = !/^(0|false)$/i.test(String(process.env.SHARED_PAGE ?? "").trim());
 // Trang không ai dùng quá thời gian này thì tự đóng: để mở lâu app sẽ tự logout và huỷ phiên của mọi test khác

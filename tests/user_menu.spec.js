@@ -30,7 +30,7 @@
 //     FE mới (key "appLang", thấy trên dev 28/12/2026): Logout GIỮ ngôn ngữ đã chọn, trang login hiện theo ngôn ngữ đó (user xác nhận đúng thiết kế 28/12/2026).
 //  5. Mã ngôn ngữ không được đặt vào <html lang> (luôn "en").
 //  6. Khi ô New Password đang focus, khung "Password Requirements" che nút Cancel / Save Changes -> test bấm tiêu đề để bỏ focus trước.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { buildStorageState, appStoragePrefix } = require("./helpers/session");
 const { isOtpPolicy, fulfillEmptyOtpPolicy } = require("./helpers/otp");
 
@@ -267,7 +267,7 @@ async function openPage(page) {
   return { username: json.data.username, sidebar: lines };
 }
 const SESSION_MSG =
-  "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.";
+  "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.";
 
 // Mở menu user (bấm tên ở header)
 async function openMenu(page) {

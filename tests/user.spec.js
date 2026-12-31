@@ -1,7 +1,7 @@
 // login.spec.js
 // Cờ RUN_FULL_TESTS (tests/helpers/flags.js, xem RUN_FULL_TESTS.md): test "Create user success" tạo user thật (không dọn được)
 // nên chỉ chạy khi RUN_FULL_TESTS=true; =false (mặc định) -> skip, không gửi request ghi. "View house" chỉ đọc nên luôn chạy.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
 import { format } from "date-fns";

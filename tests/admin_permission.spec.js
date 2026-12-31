@@ -40,7 +40,7 @@
 //      * Không có test "tạo trùng": dữ liệu hiện tại có sẵn quyền trùng tên (server không chặn trùng tên) nên tạo trùng thật sẽ sinh thêm bản ghi rác không xoá được.
 //      * afterEach kiểm tra mọi request ghi chỉ nhắm vào quyền QA này (permission/update có id = id quyền QA; permission/create chỉ với name QA_UI_PERM_...).
 //  - Không hard-code dữ liệu: quyền / category dùng cho test đều lấy từ response list / permission/list.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
@@ -194,7 +194,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

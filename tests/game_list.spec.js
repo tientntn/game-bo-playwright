@@ -21,7 +21,7 @@
 // Riêng test Export sẽ tạo thêm 1 bản ghi ở Download History.
 // Không hard-code dữ liệu (code, tên game...) - mọi giá trị lấy từ chính dòng đầu tiên của danh sách; dữ liệu
 // tham chiếu khi tạo game (category, sub category, engine, currency + denom) lấy từ option / response API thật.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
@@ -159,7 +159,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

@@ -23,7 +23,7 @@
 // kiểm tra không có request ghi nào được gửi (watchWrites). Không tạo / sửa / xoá bản ghi nào, không có Export. Test "Không có kết quả" dùng response GIẢ của
 // action-ack/list (request đọc, không ảnh hưởng dữ liệu). Dữ liệu event là dữ liệu CHUNG, luôn được người khác ghi thêm khi test chạy nên test không so sánh tổng số
 // giữa 2 lần gọi API và không hard-code trace id / người dùng / topic: mọi giá trị đều lấy từ chính response.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, ORIGIN, openDropdown, waitTableIdleScoped: waitTableIdle, settleScoped: settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
@@ -143,7 +143,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   const res = await firstLoad;

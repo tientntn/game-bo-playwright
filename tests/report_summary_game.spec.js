@@ -9,7 +9,7 @@
 // test KHÔNG bấm Download New để tránh xoá file cũ).
 // Không hard-code dữ liệu (game, currency...) - mọi giá trị đều lấy từ chính dòng đầu tiên
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, waitRequestsQuiet, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
@@ -137,7 +137,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực). Đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

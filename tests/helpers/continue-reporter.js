@@ -1,6 +1,10 @@
 // Mất phiên đăng nhập giữa chừng thì DỪNG lượt chạy ngay (không để hàng trăm test đỏ oan), nhớ các test chưa chạy, rồi chạy tiếp bằng:
 //   npm run continue          (thêm tham số Playwright: npm run continue -- --workers=2)
 //
+// Test bị đẩy về /login chưa chắc là mất phiên: server lỗi tạm thời đúng lúc gia hạn thì mọi worker cùng bị. Vì vậy trước khi dừng phải hỏi server
+// (sessionStatus trong session-renew.js); phiên còn tốt thì chạy tiếp.
+// Test đỏ đúng lúc token hết hạn (ghi chú EXPIRED_NOTE) cũng có thể là đỏ oan: không tính là lỗi mà để npm run continue chạy lại.
+//
 // Phần còn lại gồm: test chưa chạy, test bị ngắt, test đỏ vì mất phiên. Nhóm serial (tạo -> sửa -> xoá dữ liệu QA) đang dở thì chạy lại cả
 // nhóm vì các bước phụ thuộc nhau. Bấm Ctrl+C giữa chừng cũng chạy tiếp được. Chỉ áp dụng cho test UI (project "chromium").
 //
@@ -11,7 +15,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { readSessionEntries } = require("./session");
+const { readSessionEntries, readTokens } = require("./session");
+const { sessionStatus, EXPIRED_NOTE } = require("./session-renew");
 
 const PROJECT = "chromium";
 const LIST_FILE = path.resolve(process.cwd(), ".continue.txt");
@@ -19,14 +24,25 @@ const RESULTS_DIR = path.resolve(process.cwd(), "test-results");
 const TMP_DIR = path.join(RESULTS_DIR, ".continue-tmp"); // outputDir của tiến trình chính khi chạy tiếp (playwright.config.js)
 const SESSION_FILE = path.resolve(process.cwd(), "playwright/.auth/session.txt");
 const SESSION_LOST = /Bị chuyển về \/login/; // lỗi mà hàm mở màn hình của mọi spec báo khi phiên không còn dùng được
-const STOP_AFTER = 2; // 2 test khác nhau cùng báo thì mới coi là mất phiên
+const STOP_AFTER = 2; // 2 test khác nhau cùng báo thì mới kiểm tra phiên
 const DETECT_MS = 20_000; // từ lúc mất phiên tới lúc test đầu tiên báo lỗi: test đỏ trong khoảng này cũng chạy lại
-const MAX_SESSION_MIN = 55; // token sống khoảng 1 giờ
+const MAX_SESSION_MIN = 55; // token sống khoảng 1 giờ (chỉ dùng khi không tự gia hạn được phiên, xem session-renew.js)
 
 const time = (ms) => new Date(ms).toLocaleTimeString("vi-VN");
-const isSessionLost = (result) => (result.errors || []).some((e) => SESSION_LOST.test(e.message || ""));
+const isExpiredMidTest = (result) => (result.annotations || []).some((a) => a.type === EXPIRED_NOTE);
+const isSessionLost = (result) => isExpiredMidTest(result) || (result.errors || []).some((e) => SESSION_LOST.test(e.message || ""));
 const endOf = (result) => +new Date(result.startTime) + result.duration;
 const projectOf = (test) => test.titlePath()[1];
+
+// Lần gần nhất server xác nhận phiên còn tốt: test bắt đầu trước lúc đó mà bị đẩy về /login thì không tính là mất phiên
+let aliveAt = 0;
+const startedAfterAlive = (result) => +new Date(result.startTime) > aliveAt;
+// Đỏ oan như vậy thì để npm run continue chạy lại. Đang là lượt chạy tiếp mà vẫn bị đẩy về /login (không phải do token hết hạn) thì coi là lỗi
+// thật, để không chạy lại mãi
+const isFalseAlarm = (result) => isExpiredMidTest(result) || (!process.env.CONTINUE_RUN && isSessionLost(result) && !startedAfterAlive(result));
+// Lần kiểm tra đang chạy; các reporter phải chờ xong rồi mới gọi unfinished()
+let checking = null;
+const sessionChecked = () => checking;
 // Tên đầy đủ của test, đúng định dạng 1 dòng của --test-list: "[chromium] › tests/x.spec.js › describe › tên test"
 const testId = (config, test) =>
   [`[${projectOf(test)}]`, path.relative(config.rootDir, test.location.file).replace(/\\/g, "/"), ...test.titlePath().slice(3)].join(" › ");
@@ -40,21 +56,21 @@ function serialGroup(test) {
 
 // Phần chưa xong của 1 lượt chạy:
 //   lostAt  lúc mất phiên (null nếu không mất phiên)
-//   broken  Set test bị ngắt / đỏ vì mất phiên -> không phải lỗi thật, failures.md bỏ qua
+//   broken  Set test bị ngắt / đỏ vì mất phiên hoặc đỏ đúng lúc token hết hạn -> chưa chắc là lỗi thật, failures.md bỏ qua
 //   todo    Set test phải chạy tiếp = broken + chưa chạy + cả nhóm serial đang dở
 //   groups  nhóm serial đang dở (có thể còn sót dữ liệu QA)
 function unfinished(suite) {
   const tests = suite.allTests().filter((t) => projectOf(t) === PROJECT);
   const empty = { lostAt: null, broken: new Set(), todo: new Set(), groups: new Set() };
   if (!tests.some((t) => t.results.length)) return empty; // playwright test --list
-  const lost = tests.flatMap((t) => t.results.filter(isSessionLost).slice(0, 1)).map(endOf);
+  const lost = tests.flatMap((t) => t.results.filter((r) => isSessionLost(r) && startedAfterAlive(r)).slice(0, 1)).map(endOf);
   const lostAt = lost.length >= STOP_AFTER ? Math.min(...lost) : null;
 
   const broken = new Set(
     tests.filter((t) => {
       const r = t.results.at(-1);
       if (!r || r.status === "passed" || r.status === "skipped") return false;
-      return r.status === "interrupted" || (lostAt !== null && endOf(r) >= lostAt - DETECT_MS);
+      return r.status === "interrupted" || isFalseAlarm(r) || (lostAt !== null && endOf(r) >= lostAt - DETECT_MS);
     }),
   );
   const todo = new Set([...broken, ...tests.filter((t) => !t.results.length)]);
@@ -90,18 +106,38 @@ class ContinueReporter {
     this.config = config;
     this.suite = suite;
     this.lost = new Set();
+    this.passed = true; // có test pass kể từ lần kiểm tra phiên gần nhất
+    this.needLogin = true;
   }
 
   onTestEnd(test, result) {
-    if (this.stopped || projectOf(test) !== PROJECT || !isSessionLost(result)) return;
+    if (this.stopped || projectOf(test) !== PROJECT || !startedAfterAlive(result)) return;
+    if (result.status === "passed") this.passed = true;
+    if (!isSessionLost(result)) return;
     this.lost.add(test.id);
-    if (this.lost.size < STOP_AFTER) return;
-    this.stopped = true;
-    console.log("\n⚠ Mất phiên đăng nhập - dừng lượt chạy.");
-    process.emit("SIGINT"); // như bấm Ctrl+C: Playwright dừng gọn và vẫn ghi đủ báo cáo
+    if (this.lost.size >= STOP_AFTER) checking ??= this.checkSession().finally(() => (checking = null));
   }
 
-  onEnd() {
+  async checkSession() {
+    const status = readTokens() ? await sessionStatus() : "dead"; // không đọc được token thì không hỏi được: coi là mất phiên như trước
+    // Phiên tốt mà không test nào vào được (vd session.txt thiếu dòng region): chạy tiếp cũng chỉ đỏ thêm
+    if (status === "alive" && this.passed) {
+      console.log(`\n⚠ ${this.lost.size} test đỏ vì token hết hạn hoặc bị đẩy về /login, nhưng phiên đăng nhập vẫn tốt - chạy tiếp.`);
+      aliveAt = Date.now();
+      this.lost.clear();
+      this.passed = false;
+      return;
+    }
+    this.stopped = true;
+    this.needLogin = status === "dead";
+    const reason = { dead: "Mất phiên đăng nhập", alive: "Mọi test đều bị đẩy về /login dù phiên vẫn tốt", unknown: "Không vào được BO, server không trả lời" }[status];
+    console.log(`\n⚠ ${reason} - dừng lượt chạy.`);
+    if (!this.ended) process.emit("SIGINT"); // như bấm Ctrl+C: Playwright dừng gọn và vẫn ghi đủ báo cáo
+  }
+
+  async onEnd() {
+    this.ended = true;
+    await sessionChecked();
     const all = this.suite.allTests().filter((t) => projectOf(t) === PROJECT);
     if (!all.some((t) => t.results.length)) return;
     const { lostAt, todo, groups } = unfinished(this.suite);
@@ -116,13 +152,14 @@ class ContinueReporter {
     fs.writeFileSync(LIST_FILE, `# ${JSON.stringify(head)}\n${tests.join("\n")}\n`);
     if (!todo.size) return;
 
-    const out = ["", lostAt ? `⚠ Mất phiên đăng nhập lúc ${time(lostAt)}.` : "⚠ Lượt chạy bị dừng giữa chừng."];
-    out.push(`  Xong ${all.length - todo.size}/${all.length} test, còn ${tests.length} test chưa chạy.`);
+    const falseAlarms = all.filter((t) => t.results.length && t.results.at(-1).status !== "passed" && isFalseAlarm(t.results.at(-1))).length;
+    const out = ["", lostAt ? `⚠ Các test bị đẩy về /login từ ${time(lostAt)}.` : falseAlarms ? `⚠ ${falseAlarms} test đỏ đúng lúc token hết hạn, chưa tính là lỗi.` : "⚠ Lượt chạy bị dừng giữa chừng."];
+    out.push(`  Xong ${all.length - todo.size}/${all.length} test, còn ${tests.length} test chưa chạy hoặc phải chạy lại.`);
     if (groups.size) {
       out.push("  Nhóm ghi dữ liệu đang chạy dở, kiểm tra dữ liệu QA còn sót trên BO:");
       for (const g of groups) out.push(`    - ${g.titlePath().slice(3).filter(Boolean).join(" > ")}`);
     }
-    out.push(`  Chạy tiếp: ${lostAt ? "copy session.txt mới (có dòng region), Ctrl+S, đóng tab BO, rồi " : ""}npm run continue`);
+    out.push(`  Chạy tiếp: ${lostAt && this.needLogin ? "npm run login, rồi " : ""}npm run continue`);
     console.log(out.join("\n"));
   }
 
@@ -138,22 +175,25 @@ function nextPart() {
 }
 
 // Phiên có dùng được để chạy tiếp không; trả về lý do nếu không
-function sessionProblem(lostAt) {
+async function sessionProblem(lostAt) {
   if (!fs.existsSync(SESSION_FILE)) return "chưa có playwright/.auth/session.txt.";
+  if (!readSessionEntries(SESSION_FILE).some((e) => e.name === "region")) return "session.txt thiếu dòng region.";
+  if (readTokens()) return (await sessionStatus()) === "dead" ? "phiên trong session.txt không còn dùng được." : null;
+  // Không đọc được token (chưa có BO_APP_KEY): chỉ đoán được theo lúc lưu file
   const saved = fs.statSync(SESSION_FILE).mtimeMs;
   if (lostAt && saved < lostAt) return `session.txt lưu lúc ${time(saved)}, trước khi mất phiên (${time(lostAt)}).`;
   if (Date.now() - saved > MAX_SESSION_MIN * 60_000) return `session.txt lưu lúc ${time(saved)}, đã quá ${MAX_SESSION_MIN} phút (phiên chỉ sống khoảng 1 giờ).`;
-  if (!readSessionEntries(SESSION_FILE).some((e) => e.name === "region")) return "session.txt thiếu dòng region.";
   return null;
 }
 
 // npm run continue
-function main() {
+async function main() {
+  require("dotenv").config({ quiet: true });
   const { lostAt, workers, tests } = load();
   if (!tests.length) return console.log("Không có lượt chạy nào đang dở.");
-  const problem = sessionProblem(lostAt);
+  const problem = await sessionProblem(lostAt);
   if (problem) {
-    console.error(`Chưa chạy tiếp được: ${problem}\nCopy lại localStorage từ BO vào session.txt, Ctrl+S, đóng tab BO, rồi chạy lại: npm run continue`);
+    console.error(`Chưa chạy tiếp được: ${problem}\nĐăng nhập lại: npm run login, rồi chạy lại: npm run continue`);
     process.exitCode = 1;
     return;
   }
@@ -177,6 +217,6 @@ function main() {
 }
 
 module.exports = ContinueReporter;
-Object.assign(module.exports, { unfinished, remaining, testId });
+Object.assign(module.exports, { unfinished, remaining, testId, sessionChecked });
 
 if (require.main === module) main();

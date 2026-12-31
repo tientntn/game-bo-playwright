@@ -25,7 +25,7 @@
 //    -> xoá bằng icon Delete + xác nhận (/delete).
 //  - Dọn dẹp: test cuối xoá nhóm QA qua UI và kiểm tra nhóm biến mất; afterAll xoá nốt mọi nhóm QA còn sót (kể cả của lần
 //    chạy trước bị dừng giữa chừng) nếu test giữa chừng fail. Nhóm được xoá hẳn nên không để lại rác.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, openDropdown, waitTableIdle } = require("./helpers/ui");
 const { RUN_FULL_TESTS, SKIP_WRITE_REASON } = require("./helpers/flags");
@@ -100,7 +100,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

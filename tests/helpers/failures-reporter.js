@@ -11,7 +11,7 @@
 // Cấu hình trong playwright.config.js:  reporter: [..., ["./tests/helpers/failures-reporter.js"]]
 const fs = require("fs");
 const path = require("path");
-const { unfinished, remaining, testId } = require("./continue-reporter");
+const { unfinished, remaining, testId, sessionChecked } = require("./continue-reporter");
 
 const OUTPUT = process.env.FAILURES_OUTPUT || path.resolve(process.cwd(), "test-results", "failures.md"); // FAILURES_OUTPUT: chỉ để thử định dạng mà không ghi đè báo cáo thật
 const MAX_STEPS = 18; // số bước gần nhất (trước chỗ lỗi) hiển thị cho mỗi test
@@ -495,8 +495,9 @@ class FailuresReporter {
     this.failures.push({ test, result });
   }
 
-  onEnd(fullResult) {
-    // Lượt chạy bị dừng giữa chừng: test bị ngắt / đỏ vì mất phiên không phải lỗi thật, sẽ chạy lại bằng npm run continue
+  async onEnd() {
+    await sessionChecked();
+    // Test bị ngắt / đỏ vì mất phiên / đỏ đúng lúc token hết hạn chưa chắc là lỗi thật, sẽ chạy lại bằng npm run continue
     const { lostAt, broken, todo } = unfinished(this.suite);
     this.failures = this.failures.filter((f) => !broken.has(f.test));
     for (const f of this.failures) {
@@ -560,8 +561,8 @@ class FailuresReporter {
     L.push(`Chạy lúc: ${new Date().toLocaleString("vi-VN")} | Thời gian: ${duration} phút${minutes.length > 1 ? ` (gộp ${minutes.length} phần)` : ""} | Kết quả: **${failures.length} test lỗi**${flaky.length ? `, ${flaky.length} test chập chờn (pass sau khi chạy lại)` : ""}`);
     L.push("");
     if (left) {
-      const why = lostAt ? `mất phiên đăng nhập lúc ${new Date(lostAt).toLocaleTimeString("vi-VN")}` : "bị ngắt";
-      L.push(`> ⚠ **Lượt chạy dừng giữa chừng** (${why}): còn ${left} test chưa chạy, không tính là lỗi. Chạy tiếp: \`npm run continue\`${lostAt ? " (sau khi copy session.txt mới và đóng tab BO)" : ""}.`);
+      const why = lostAt ? `mất phiên đăng nhập lúc ${new Date(lostAt).toLocaleTimeString("vi-VN")}` : "bị ngắt, hoặc có test đỏ đúng lúc token hết hạn";
+      L.push(`> ⚠ **Lượt chạy chưa xong** (${why}): còn ${left} test chưa chạy hoặc phải chạy lại, không tính là lỗi. Chạy tiếp: \`npm run continue\` (lệnh này sẽ báo nếu phải đăng nhập lại).`);
       L.push("");
     }
     if (!failures.length) {

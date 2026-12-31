@@ -31,7 +31,7 @@
 //      * afterEach kiểm tra mọi request ghi chỉ nhắm vào user QA (id / ids / entityUserId = id user QA; user/create chỉ với username "qaauto..." + name "QA AUTO ...").
 //  - Không hard-code dữ liệu: house / user / role đều lấy từ response list và dropdown; id màn hình con lấy từ icon ở dòng.
 //  - Chưa kiểm chứng được bằng UI thật khi viết spec: luồng "tạo user QA lần đầu" (kết quả sau Submit thật). Toast của Create / Reset dùng response giả.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, dialog, bodyOf, ORIGIN, openDropdown, selectedCount, waitTableIdleScoped: waitTableIdle, settleScoped: settle, checkMenuItems, trackRequests, waitRequestsQuiet } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
@@ -192,7 +192,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstLoad.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

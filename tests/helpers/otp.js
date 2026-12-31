@@ -105,6 +105,13 @@ function claimStep() {
 const msUntil = (step) => (step <= currentStep() ? 0 : step * STEP_MS + STEP_MARGIN_MS - Date.now());
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 1 mã OTP chưa ai dùng, chờ tới lượt nếu cần. Dùng cho màn 2FA lúc đăng nhập (login.js)
+async function nextOtp() {
+  assertCanSend();
+  await sleep(msUntil(claimStep()));
+  return generateTotp(otpSecret());
+}
+
 const endpointOf = (url, endpoints) => endpoints.find((x) => new URL(url).pathname.endsWith(`/${x}`));
 
 // endpoints: các API mà test này được phép gửi kèm OTP thật, vd ["role/create", "role/edit"]
@@ -167,4 +174,4 @@ async function reserveOtp(page, endpoint) {
   state.step = step;
 }
 
-module.exports = { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp };
+module.exports = { isOtpPolicy, fulfillEmptyOtpPolicy, attachOtp, reserveOtp, nextOtp };

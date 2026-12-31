@@ -6,7 +6,7 @@
 // Các test chỉ ĐỌC dữ liệu, riêng test Export sẽ tạo 1 bản ghi ở Download History.
 // Không hard-code dữ liệu (player, game, round...) - mọi giá trị đều lấy từ chính dòng đầu tiên
 // của báo cáo để test không phụ thuộc vào data trên môi trường dev.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, openDropdown, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle: waitTableIdle } = require("./helpers/ui");
 const { attachOtp, reserveOtp } = require("./helpers/otp");
@@ -94,7 +94,7 @@ async function openPage(page) {
   await page.goto(URL);
   if (page.url().includes("/login")) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn - copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn - đăng nhập lại: npm run login.",
     );
   }
   await firstLoad;

@@ -3,4 +3,6 @@ node_modules
 test-results
 .playwright-mcp
 session.txt
+session.txt.tmp
+playwright/.auth/chrome-profile/
 .continue.txt

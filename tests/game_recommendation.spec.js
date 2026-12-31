@@ -22,7 +22,7 @@
 //    (so với id trả về ở response create). KHÔNG sửa / xoá bản ghi có sẵn của team. Group / Priority Game chỉ được tham chiếu (không đổi).
 //  - Không hard-code dữ liệu: game, group, priority game đều lấy từ response dropdown / danh sách.
 // Dữ liệu dev ít (~12 bản ghi) nên test phân trang dùng 10 dòng/trang; test nào cần dữ liệu mà không đủ sẽ tự skip.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { viewTest, openOrReuse } = require("./helpers/shared-page");
 const { filterEl, resetBtn, bodyOf, waitTableIdle, settle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
@@ -115,7 +115,7 @@ async function openPage(page) {
     .catch(() => false);
   if (await Promise.race([firstRes.then(() => false), redirectedToLogin])) {
     throw new Error(
-      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Copy lại localStorage từ DevTools.",
+      "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực; token chỉ sống khoảng 1 giờ). Đăng nhập lại: npm run login.",
     );
   }
   const res = await firstRes;

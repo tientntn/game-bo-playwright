@@ -43,7 +43,7 @@
 //
 // Cách đọc dữ liệu chart: chart vẽ bằng canvas nên không đọc được từ DOM. Test lấy instance Chart.js (react-chartjs-2 giữ trong
 // hook ref của React) và đọc chart.data - đúng dữ liệu mà chart đang vẽ.
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/base-test");
 const { filterEl, resetBtn, openDropdown, REPORT_API_TIMEOUT, waitOutReportLimit, waitReportIdle } = require("./helpers/ui");
 const { buildStorageState } = require("./helpers/session");
 
@@ -109,7 +109,7 @@ function expectClose(actual, expected, tol, message) {
 }
 
 const REDIRECT_MESSAGE =
-  "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực). Copy lại localStorage từ DevTools.";
+  "Bị chuyển về /login: session trong playwright/.auth/session.txt đã hết hạn (backend chỉ cho 1 session/tài khoản - đăng nhập ở nơi khác sẽ làm session này mất hiệu lực). Đăng nhập lại: npm run login.";
 
 // Chờ response đầu tiên của trang; nếu bị chuyển về /login thì báo lỗi rõ ràng thay vì chờ timeout
 async function gotoAndWait(page, url, firstLoad) {

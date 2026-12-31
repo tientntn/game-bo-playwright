@@ -10,6 +10,9 @@
 //
 // Dùng cho cả script của playwright-skill lẫn spec @playwright/test:
 //   test.use({ storageState: buildStorageState() });
+//
+// File này do `npm run login` ghi (tests/helpers/login.js) và được cập nhật token mới mỗi khi gia hạn phiên (tests/helpers/session-renew.js).
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
@@ -21,7 +24,7 @@ const DROP_KEYS = [/^iconify/i, /_filter$/i, /_page_size$/i, /^sorter__/i];
 // Đọc toàn bộ cặp { name, value } trong session.txt (bỏ dòng trống / dòng thiếu giá trị)
 function readSessionEntries(file = SESSION_FILE) {
   if (!fs.existsSync(file)) {
-    throw new Error(`Không thấy ${file} - copy localStorage từ DevTools > Application vào file này.`);
+    throw new Error(`Không thấy ${file} - chạy: npm run login (hoặc copy localStorage từ DevTools > Application vào file này).`);
   }
   return fs
     .readFileSync(file, "utf-8")
@@ -66,4 +69,97 @@ function appStoragePrefix() {
   return (sub || "dev").toUpperCase();
 }
 
-module.exports = { readSessionEntries, slimSessionEntries, buildStorageState, appStoragePrefix, SESSION_FILE };
+// ----- Token trong session.txt -----
+// App mã hoá localStorage bằng thư viện encrypt-storage = CryptoJS AES với mật khẩu: base64("Salted__" + salt 8 byte + dữ liệu AES-256-CBC),
+// key và iv sinh từ mật khẩu + salt bằng MD5. Mật khẩu là VITE_APP_KEY của FE, đặt ở BO_APP_KEY trong .env.
+function appCipher(create, salt) {
+  let bytes = Buffer.alloc(0);
+  for (let block = Buffer.alloc(0); bytes.length < 48; bytes = Buffer.concat([bytes, block])) {
+    block = crypto.createHash("md5").update(Buffer.concat([block, Buffer.from(process.env.BO_APP_KEY), salt])).digest();
+  }
+  return create("aes-256-cbc", bytes.subarray(0, 32), bytes.subarray(32));
+}
+
+function decryptValue(value) {
+  const data = Buffer.from(value, "base64");
+  const decipher = appCipher(crypto.createDecipheriv, data.subarray(8, 16));
+  return Buffer.concat([decipher.update(data.subarray(16)), decipher.final()]).toString("utf8");
+}
+
+function encryptValue(text) {
+  const salt = crypto.randomBytes(8);
+  const cipher = appCipher(crypto.createCipheriv, salt);
+  return Buffer.concat([Buffer.from("Salted__"), salt, cipher.update(text, "utf8"), cipher.final()]).toString("base64");
+}
+
+// Lúc token hết hạn (ms), đọc từ chính token (JWT)
+const tokenExpiry = (token) => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")).exp * 1000;
+
+// { token, refreshToken } trong session.txt; null nếu chưa có BO_APP_KEY / chưa có session.txt / không giải mã được
+let warned = false;
+function readTokens() {
+  if (!process.env.BO_APP_KEY || !fs.existsSync(SESSION_FILE)) return null;
+  const values = new Map(readSessionEntries().map(({ name, value }) => [name, value]));
+  const prefix = appStoragePrefix();
+  try {
+    const tokens = { token: decryptValue(values.get(`${prefix}-ctoken`)), refreshToken: decryptValue(values.get(`${prefix}-rtoken`)) };
+    tokenExpiry(tokens.token); // không phải JWT -> sai khoá
+    return tokens;
+  } catch {
+    if (!warned) console.log("⚠ Không đọc được token trong session.txt nên không tự gia hạn phiên được (thiếu token, hoặc BO_APP_KEY trong .env sai).");
+    warned = true;
+    return null;
+  }
+}
+
+// Ghi file tạm rồi đổi tên, để worker khác không bao giờ đọc phải file đang ghi dở. Windows khoá file đang được đọc nên có thể phải thử lại
+function writeSessionFile(text) {
+  const tmp = `${SESSION_FILE}.tmp`;
+  fs.mkdirSync(path.dirname(SESSION_FILE), { recursive: true });
+  fs.writeFileSync(tmp, text);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fs.renameSync(tmp, SESSION_FILE);
+    } catch (e) {
+      if (attempt === 50 || !["EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
+
+// Thay cặp token cũ (from) bằng cặp mới (to), giữ nguyên các dòng khác. Trả về cặp token đang có trong file.
+// Trong lúc gia hạn mà session.txt đã được thay bằng phiên khác (vừa npm run login) thì giữ phiên đó, không ghi đè.
+function saveTokens(from, to) {
+  const current = readTokens();
+  if (current && current.refreshToken !== from.refreshToken) return current;
+  const prefix = appStoragePrefix();
+  const values = { [`${prefix}-ctoken`]: to.token, [`${prefix}-rtoken`]: to.refreshToken };
+  const lines = fs.readFileSync(SESSION_FILE, "utf-8").split(/\r?\n/);
+  writeSessionFile(
+    lines
+      .map((line) => {
+        const name = line.split("\t")[0].trim();
+        return name in values ? `${name}\t${encryptValue(values[name])}` : line;
+      })
+      .join("\n"),
+  );
+  return to;
+}
+
+// Lưu nguyên localStorage của 1 phiên vừa đăng nhập ([{ name, value }]), bỏ các key không dùng
+function saveSession(entries) {
+  const lines = entries.filter(({ name }) => !DROP_KEYS.some((re) => re.test(name))).map(({ name, value }) => `${name}\t${value}`);
+  writeSessionFile(`${lines.join("\n")}\n`);
+}
+
+module.exports = {
+  readSessionEntries,
+  slimSessionEntries,
+  buildStorageState,
+  appStoragePrefix,
+  readTokens,
+  saveTokens,
+  saveSession,
+  tokenExpiry,
+  SESSION_FILE,
+};
