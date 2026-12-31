@@ -11,7 +11,8 @@
     "test:ui:dashboard": "playwright test tests/dashboard --project=setup --project=chromium --workers=4",
     "test:ui:other": "playwright test tests/player tests/download_history tests/user --project=setup --project=chromium --workers=4",
     "login": "node tests/helpers/login.js",
-    "continue": "node tests/helpers/continue-reporter.js"
+    "continue": "node tests/helpers/continue-reporter.js",
+    "start": "node panel/server.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0"

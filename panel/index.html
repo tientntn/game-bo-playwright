@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test Runner</title>
+<link rel="icon" href="/logo.ico">
+<style>
+  :root {
+    color-scheme: light;
+    --brand: #f34d2b; /* nền header và tiêu đề khung Test Lỗi */
+    --page: #f6f7f9;
+    --surface: #ffffff;
+    --soft: #f8f9fb;
+    --line: #e3e6eb;
+    --text: #14181f;
+    --muted: #596273;
+    --good: #16935a;
+    --bad: #cf2e33;
+    --run: #1674b1;
+    --warn: #945f00;
+    --sans: Inter, "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column;
+    background: var(--page); color: var(--text); font: 14px/1.45 var(--sans);
+  }
+  svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+
+  /* Hai thanh trên cùng */
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .bar .right { margin-left: auto; }
+  header.bar { background: var(--brand); border-bottom-color: var(--brand); }
+  header .sub { color: #fff; }
+  header .sub .dot { box-shadow: 0 0 0 1.5px #fff; } /* chấm xanh khó thấy trên nền cam */
+  .logo { width: 34px; height: 34px; padding: 4px; border-radius: 8px; background: #f1f3f5; }
+  h1 { margin: 0; font-size: 14.5px; font-weight: 650; line-height: 1.3; }
+  .sub { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+  .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #9aa3b2; }
+  .dot.on { background: var(--good); }
+  .dot.off { background: var(--bad); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--soft); font-size: 13px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 13px; border: 1px solid #d5d9e0; border-radius: 7px; background: var(--surface); font-size: 13.5px; font-weight: 550; white-space: nowrap; }
+  .btn:not(:disabled):hover { background: #f1f3f6; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.run { border: 0; color: #fff; background: linear-gradient(90deg, #15855a, #1c6fb5); }
+  .btn.stop { border: 0; color: #fff; background: #d23b3b; }
+  .btn.run:not(:disabled):hover, .btn.stop:not(:disabled):hover { filter: brightness(1.08); }
+  #target {
+    height: 34px; max-width: 280px; field-sizing: content; padding: 0 32px 0 11px; border: 1px solid #d5d9e0; border-radius: 7px; appearance: none; font-size: 13.5px; font-weight: 550; cursor: pointer;
+    background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23596273' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 9px center / 15px no-repeat;
+  }
+  #target:disabled { opacity: .6; cursor: default; }
+  /* Giữ chỗ sẵn để nút Run không nhảy vị trí khi trạng thái đổi */
+  #status { min-width: 225px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .switch { cursor: pointer; font-weight: 500; }
+  .switch input { appearance: none; position: relative; width: 28px; height: 16px; margin: 0; border-radius: 8px; background: #b3bac6; cursor: inherit; }
+  .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: left .12s; }
+  .switch input:checked { background: #c47f00; }
+  .switch input:checked::after { left: 14px; }
+  .switch:has(:checked) { color: var(--warn); border-color: #ecc979; background: #fff8e8; }
+  .switch:has(:disabled) { opacity: .6; cursor: default; }
+  #banner { margin: 12px 14px 0; padding: 9px 13px; border: 1px solid #ecc979; border-radius: 8px; background: #fff8e8; }
+  #banner.offline { border-color: #efb4b6; background: #fdf0f0; }
+
+  /* Khung chính */
+  .content { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 13px; padding: 13px 14px 14px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; box-shadow: 0 1px 2px rgb(20 24 31 / .04); }
+  .stream { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .stream h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 13px; border-bottom: 1px solid var(--line); font-size: 13.5px; font-weight: 600; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; }
+  .search { position: relative; flex: 0 1 325px; }
+  .search svg { position: absolute; left: 10px; top: 9px; width: 14px; height: 14px; color: var(--muted); }
+  .search input { width: 100%; height: 32px; padding: 0 10px 0 31px; border: 1px solid #d5d9e0; border-radius: 7px; background: var(--surface); font-size: 13px; }
+  .search input::placeholder { color: #737c8c; }
+  .stats { display: flex; flex-wrap: wrap; margin: 0 0 0 auto; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .stats > span { display: inline-flex; align-items: center; gap: 5px; padding: 0 11px; }
+  .stats > span + span { border-left: 1px solid var(--line); }
+  .stats > span:last-child { padding-right: 0; }
+  .stats svg { width: 13px; height: 13px; }
+  .stats b { font-weight: 600; color: var(--text); }
+  .good, .stats .good b { color: var(--good); }
+  .bad, .stats .bad b { color: var(--bad); }
+  .stats .now b { color: var(--run); }
+
+  .terminal { position: relative; flex: 1; min-height: 0; background: #0f1729; }
+  #log { height: 100%; overflow: auto; padding: 11px 12px; color: #d8dee9; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-color: #55607a #1a2338; }
+  #lines:empty::before { content: "Output của lệnh sẽ hiện ở đây."; color: #8e99b0; }
+  #lines > div { min-height: 1.55em; }
+  #log .test { padding: 4px 0; }
+  #log .dim { color: #8e99b0; }
+  .tag { display: inline-block; margin-right: 14px; padding: 0 7px; border-radius: 4px; font-size: 11.5px; font-weight: 600; background: #283349; color: #b8c2d6; }
+  .tag.ok { background: #0e3d33; color: #58d6a4; }
+  .tag.fail { background: #5b1d24; color: #ffb0b0; }
+  .tag.now { margin-right: 10px; background: #1d3b60; color: #cde3ff; }
+  #running .test { overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+  #toEnd { position: absolute; right: 26px; bottom: 12px; border: 0; box-shadow: 0 2px 8px rgb(0 0 0 / .35); }
+
+  aside { display: flex; flex-direction: column; gap: 13px; min-width: 0; min-height: 0; }
+  .score { padding: 12px; }
+  .meter { display: flex; gap: 2px; height: 11px; border-radius: 6px; overflow: hidden; background: #e5e8ed; }
+  .meter i { flex: none; width: 0; transition: width .2s; }
+  .meter .p { background: #24a26a; }
+  .meter .s { background: #a7afbd; }
+  .meter .f { background: #d8383d; }
+  .score small { display: block; color: var(--muted); font-size: 12.5px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; margin: 15px 0 10px; }
+  .pair div + div { padding-left: 13px; border-left: 1px solid var(--line); }
+  .pair b { font-size: 25px; line-height: 1.25; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .total { display: flex; align-items: end; justify-content: space-between; padding-top: 10px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .total b { font-size: 19px; font-weight: 700; }
+  .total .of { color: var(--muted); font-size: 15px; }
+  .total .pill { min-height: 24px; padding: 0 8px; font-size: 12.5px; font-weight: 500; }
+  #others { margin-top: 7px; }
+
+  .failures { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .failures h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 13px; background: var(--brand); color: #fff; font-size: 13.5px; font-weight: 600; }
+  .failures h2 svg { color: #fff; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px; }
+  .scroll h3 { margin: 0 -12px; padding: 8px 12px; border-block: 1px solid var(--line); background: var(--soft); font-size: 12.5px; font-weight: 600; }
+  .empty { color: var(--muted); }
+  .item { padding: 11px 0; overflow-wrap: anywhere; font-size: 13px; }
+  .item + .item { border-top: 1px solid var(--line); }
+  .item .head { display: flex; align-items: baseline; gap: 7px; font-weight: 600; }
+  .badge { flex: none; padding: 1px 6px; border-radius: 4px; background: #cf2e33; color: #fff; font-size: 11px; font-weight: 700; }
+  .badge.wait { background: #8a5a00; }
+  .item .name { margin: 5px 0 2px; font-weight: 600; }
+  .item .why { color: var(--muted); font-size: 12.5px; }
+  .item .path { display: flex; align-items: center; gap: 4px; margin: 6px 0; padding: 2px 4px 2px 7px; border-radius: 5px; background: #f3f5f8; font: 500 11.5px/1.6 var(--mono); }
+  .item .path button { display: inline-flex; padding: 4px; border: 0; border-radius: 4px; background: none; color: var(--muted); }
+  .item .path button:hover { background: #e3e7ed; color: var(--text); }
+  .item .path svg { width: 13px; height: 13px; }
+  .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .links button, .links a { display: inline-flex; align-items: center; gap: 6px; padding: 1px 0; border: 0; background: none; color: var(--muted); font-size: 12.5px; text-decoration: none; }
+  .links button:hover, .links a:hover { color: var(--text); text-decoration: underline; }
+  .links svg { width: 13px; height: 13px; }
+  .links [aria-expanded="true"] svg { transform: rotate(180deg); }
+  .body { margin: 8px 0 0; padding: 2px 10px 10px; border-radius: 6px; background: var(--soft); }
+  .body dt { margin-top: 8px; color: var(--muted); font-size: 12px; }
+  .body dd { margin: 0; white-space: pre-wrap; }
+  .body ul { margin: 0; padding-left: 17px; }
+  .body .call { font: 12px/1.6 var(--mono); }
+  .body img { display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line); border-radius: 5px; }
+
+  @media (max-width: 900px) {
+    body { height: auto; }
+    .content { display: block; }
+    .terminal { height: 55vh; flex: none; }
+    aside { margin-top: 13px; }
+    .scroll { overflow: visible; }
+    .stats { margin-left: 0; }
+    .stats > span:first-child { padding-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5v14l11-7z"/><path d="M4 5v14"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4.3a4 4 0 0 1 0 7.4M22 21a7 7 0 0 0-4-6.3"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2 20h20zM12 10v4M12 17h.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+</svg>
+
+<header class="bar">
+  <img class="logo" src="/logo.ico" alt="">
+  <div>
+    <h1 id="site">Test Runner</h1>
+    <div class="sub"><span id="host"></span><span aria-hidden="true">•</span><span class="dot" id="online"></span><span id="setup"></span></div>
+  </div>
+  <div class="pill right"><span class="dot" id="sessionDot"></span><span id="session"></span></div>
+  <button id="login" type="button" class="btn">Login</button>
+</header>
+
+<div class="bar">
+  <select id="target" aria-label="Chọn test để chạy"></select>
+  <span id="status" role="status">Đang kết nối...</span>
+  <button id="run" type="button" class="btn run"><svg><use href="#i-play"/></svg>Run</button>
+  <button id="continue" type="button" class="btn"><svg><use href="#i-next"/></svg><span id="continueText">Continue</span></button>
+  <button id="stop" type="button" class="btn stop"><svg><use href="#i-stop"/></svg><span id="stopText">Stop</span></button>
+  <label class="pill switch right" title="Bật / tắt RUN_FULL_TESTS cho Run và Continue. Mặc định theo .env. Chỉ áp dụng cho test giao diện, không ảnh hưởng test API."><input id="full" type="checkbox" role="switch"><span>RUN FULL TESTS (<span id="fullText"></span>)</span></label>
+</div>
+
+<p id="banner" hidden></p>
+
+<div class="content">
+  <main class="card stream">
+    <h2><svg><use href="#i-list"/></svg><span>Test Log Stream (<span class="js-total">0</span> Tests)</span></h2>
+    <div class="tools">
+      <label class="search"><svg><use href="#i-search"/></svg><input id="filter" type="search" placeholder="Filter logs, specs, assertions..." aria-label="Lọc log và test lỗi"></label>
+      <div class="stats">
+        <span>Total: <b class="js-total">0</b></span>
+        <span class="good">Passed: <b class="js-passed">0</b></span>
+        <span class="bad">Failed: <b class="js-failed">0</b></span>
+        <span class="now">Running: <b id="runningCount">0</b></span>
+        <span id="workers"></span>
+      </div>
+    </div>
+    <div class="terminal">
+      <div id="log" tabindex="0" role="log" aria-label="Output terminal" aria-live="off"><div id="lines"></div><div id="running"></div></div>
+      <button id="toEnd" type="button" class="btn" hidden><svg><use href="#i-down"/></svg><span id="toEndText">Xuống cuối</span></button>
+    </div>
+  </main>
+
+  <aside>
+    <section class="card score" aria-label="Kết quả">
+      <div class="meter" id="meter" role="progressbar" aria-label="Tiến độ" aria-valuemin="0" aria-valuemax="100"><i class="p"></i><i class="f"></i><i class="s"></i></div>
+      <div class="pair">
+        <div><small>Đạt (Passed)</small><b class="good js-passed">0</b></div>
+        <div><small>Lỗi (Failed)</small><b class="bad js-failed">0</b></div>
+      </div>
+      <div class="total">
+        <div><small>Tổng số (Total)</small><b id="done">0</b> <span class="of">/ <span class="js-total">0</span></span></div>
+        <span class="pill"><span>Còn <span id="left">0</span></span></span>
+      </div>
+      <small id="others" hidden></small>
+    </section>
+    <section class="card failures">
+      <h2><svg><use href="#i-warning"/></svg><span>Test Lỗi / Failures (<span id="failCount">0</span>)</span></h2>
+      <div class="scroll">
+        <p class="empty" id="noFailures">Chưa có test nào lỗi.</p>
+        <div id="failures"></div>
+        <div id="flakyBox" hidden>
+          <h3>Chập chờn: lỗi lần đầu, đạt khi chạy lại (<span id="flakyCount">0</span>)</h3>
+          <div id="flaky"></div>
+        </div>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const MAX_LINES = 5000;
+const FORCE_AFTER_MS = 20_000; // Stop mà lượt chạy chưa dừng sau chừng này thì cho tắt ngang
+
+// Tạo phần tử; chữ luôn đi qua textContent nên nội dung lỗi / output không bao giờ thành HTML
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false && c !== ""));
+  return node;
+}
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
+  svg.firstChild.setAttribute("href", `#i-${name}`);
+  return svg;
+}
+const number = (n) => n.toLocaleString("vi-VN");
+const setAll = (name, text) => document.querySelectorAll(`.js-${name}`).forEach((node) => (node.textContent = text));
+const time = (ms) => new Date(ms).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+function duration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const pad = (n) => String(n).padStart(2, "0");
+  return s < 3600 ? `${pad(Math.floor(s / 60))}:${pad(s % 60)}` : `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+}
+
+// ----- Ô lọc: áp dụng cho output, test đang chạy và danh sách lỗi -----
+let query = "";
+const applyFilter = (node) => (node.hidden = !!query && !node.textContent.toLowerCase().includes(query));
+$("filter").oninput = () => {
+  query = $("filter").value.trim().toLowerCase();
+  for (const id of ["lines", "running", "failures", "flaky"]) for (const node of $(id).children) applyFilter(node);
+  scrollToEnd();
+};
+
+// ----- Output terminal -----
+const COLORS = ["#8e99b0", "#ff8a84", "#5fd39b", "#e9bd5b", "#7fb8ff", "#d2a8ff", "#5fd4de", "#d8dee9"]; // đen (xám), đỏ, xanh lá, vàng, xanh dương, tím, lơ, trắng
+const SGR = /\x1b\[([0-9;]*)m/;
+// Dòng kết quả của reporter "list": "  ok  18 [chromium] › tests\x.spec.js:4:33 › nhóm › tên test (1.2s)"
+const TEST_LINE = /^\s*(ok|x|-|✓|✘)\s+(\d+)\s+(\[[^\]]+\]) › (\S+:\d+:\d+) › (.*?)( \([\d.]+(?:ms|s|m|h)\))?\s*$/;
+const RESULTS = { ok: "ok", "✓": "ok", x: "fail", "✘": "fail", "-": "skip" };
+let style = {};
+let pending = ""; // dòng cuối chưa xuống dòng
+let pendingNode = null;
+
+const testRow = (kind, label, project, at, title, took) =>
+  el("div", { className: "test" }, el("span", { className: `tag ${kind}`, textContent: label }), el("span", { className: "dim", textContent: `${project} › ` }), at.replace(/\\/g, "/"), el("span", { className: "dim", textContent: " › " }), title, took && el("span", { className: "dim", textContent: took }));
+
+// Đổi mã màu ANSI của 1 dòng thành <span>, bỏ các mã điều khiển khác. Trả về style để dòng sau dùng tiếp
+function renderLine(raw, start) {
+  const text = raw.replace(/\r+$/, "").replace(/^.*\r/, "").replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, "");
+  const test = TEST_LINE.exec(text.replace(new RegExp(SGR, "g"), ""));
+  if (test) {
+    const kind = RESULTS[test[1]];
+    return { node: testRow(kind, `${kind} ${test[2]}`, ...test.slice(3)), end: start };
+  }
+  const node = el("div");
+  let now = { ...start };
+  // split theo regex có nhóm: phần tử lẻ là các mã số của 1 mã màu
+  text.split(SGR).forEach((part, i) => {
+    if (i % 2) {
+      for (const code of part.split(";").map(Number)) {
+        if (code === 0) now = {};
+        else if (code === 1) now.fontWeight = "700";
+        else if (code === 2) now.opacity = ".7";
+        else if (code === 22) delete now.fontWeight, delete now.opacity;
+        else if (code === 39) delete now.color;
+        else if (code >= 30 && code <= 37) now.color = COLORS[code - 30];
+        else if (code >= 90 && code <= 97) now.color = COLORS[code - 90];
+      }
+    } else if (part) {
+      const span = el("span", { textContent: part });
+      Object.assign(span.style, now);
+      node.append(span);
+    }
+  });
+  return { node, end: now };
+}
+
+const logBox = $("log");
+const atEnd = () => logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
+const scrollToEnd = () => (logBox.scrollTop = logBox.scrollHeight);
+let follow = true; // đang ở dòng cuối thì tự cuộn theo output mới
+logBox.addEventListener("scroll", () => ($("toEnd").hidden = follow = atEnd()));
+new ResizeObserver(() => follow && scrollToEnd()).observe(logBox); // banner hiện / ẩn làm khung đổi chiều cao
+$("toEnd").onclick = scrollToEnd;
+
+function addLog(text) {
+  const lines = (pending + text).split("\n");
+  pending = lines.pop();
+  pendingNode?.remove();
+  const added = [];
+  for (const line of lines.slice(-MAX_LINES)) {
+    const { node, end } = renderLine(line, style);
+    style = end;
+    added.push(node);
+  }
+  pendingNode = pending ? renderLine(pending, style).node : null;
+  if (pendingNode) added.push(pendingNode);
+  added.forEach(applyFilter);
+  $("lines").append(...added);
+  while ($("lines").childElementCount > MAX_LINES) $("lines").firstChild.remove();
+  if (follow) scrollToEnd();
+}
+
+function clearLog() {
+  $("lines").replaceChildren();
+  style = {};
+  pending = "";
+  pendingNode = null;
+}
+
+// ----- Kết quả từng test (sự kiện do tests/helpers/live-reporter.js ghi) -----
+let ids = new Set(); // mọi test của lượt chạy, gồm cả các phần chạy tiếp
+let tests = new Map(); // id -> sự kiện mới nhất của test đó
+let nodes = new Map(); // id -> phần tử trong danh sách lỗi
+let runningTests = new Map(); // id -> sự kiện "start" của test đang chạy
+let score = ""; // kết quả tóm tắt trên tên tab
+let live = null; // sự kiện "begin" của lượt gần nhất: { workers, project }
+
+function resetTests() {
+  ids = new Set();
+  tests = new Map();
+  nodes = new Map();
+  runningTests = new Map();
+  live = null;
+  $("failures").replaceChildren();
+}
+
+function copyButton(text) {
+  const button = el("button", { type: "button", title: "Copy", ariaLabel: `Copy ${text}` }, icon("copy"));
+  button.onclick = async () => {
+    await navigator.clipboard.writeText(text);
+    button.replaceChildren(icon("check"));
+    setTimeout(() => button.replaceChildren(icon("copy")), 1200);
+  };
+  return button;
+}
+
+const imageUrl = (file) => `/image/${file.split("/").map(encodeURIComponent).join("/")}`;
+
+function failureDetails(t) {
+  const e = t.error || {};
+  const row = (label, value) => (value ? [el("dt", { textContent: label }), el("dd", {}, value)] : []);
+  const list = e.items?.length && el("ul", {}, ...e.items.map((i) => el("li", { textContent: i })), e.more && el("li", { textContent: `… và ${e.more} mục khác (xem failures.md)` }));
+  const calls = t.calls?.length && el("div", {}, ...t.calls.map((c) => el("div", { className: `call${c.status >= 400 ? " bad" : ""}`, textContent: `${c.endpoint} → ${c.status}${c.code ? ` ${c.code}` : ""}` })));
+  const shots = (t.shots || []).flatMap((s) => row(s.label, el("a", { href: imageUrl(s.file), target: "_blank" }, el("img", { src: imageUrl(s.file), alt: s.label }))));
+  return el("dl", { className: "body" }, ...row("Màn hình", t.screen), ...row("Loại lỗi", t.cat), ...row("Lỗi ở", e.detail), ...row("Mong đợi", e.expected), ...row("Thực tế", e.actual), ...row("Các mục sai", list), ...row("Request của test", calls), ...shots);
+}
+
+function failureNode(t, open = false) {
+  const [badge, kind] = { retry: ["ĐANG CHẠY LẠI", "wait"], flaky: ["FLAKY", "wait"] }[t.s] || ["FAIL", ""];
+  const toggle = el("button", { type: "button", ariaExpanded: "false" }, icon("chevron"), "Chi tiết");
+  const shot = t.shots?.at(-1);
+  const trace = t.trace && el("button", { type: "button", onclick: () => post("/api/trace", { file: t.trace }) }, icon("open"), "View trace");
+  const node = el(
+    "div",
+    { className: "item" },
+    el("div", { className: "head" }, el("span", { className: `badge ${kind}`, textContent: badge }), el("span", { textContent: t.file.split("/").pop() })),
+    el("div", { className: "name", textContent: `• ${t.name}` }),
+    el("div", { className: "why", textContent: t.error?.summary || "" }),
+    el("div", { className: "path" }, el("span", { textContent: t.file }), copyButton(t.file)),
+    el("div", { className: "links" }, trace || (shot && el("a", { href: imageUrl(shot.file), target: "_blank" }, icon("open"), "Xem ảnh lỗi")), toggle),
+  );
+  // Chi tiết chỉ dựng khi mở ra, để không tải hết ảnh của mọi test lỗi
+  toggle.onclick = () => {
+    const body = node.querySelector(".body");
+    if (body) body.remove();
+    else node.append(failureDetails(t));
+    toggle.ariaExpanded = String(!body);
+  };
+  if (open) toggle.click();
+  applyFilter(node);
+  return node;
+}
+
+function applyTest(t) {
+  tests.set(t.id, t);
+  runningTests.delete(t.id);
+  const old = nodes.get(t.id);
+  if (t.s !== "failed" && t.s !== "retry") {
+    old?.remove();
+    nodes.delete(t.id);
+    return;
+  }
+  const node = failureNode(t, !!old?.querySelector(".body"));
+  if (old) old.replaceWith(node);
+  else $("failures").prepend(node); // lỗi mới nhất ở trên cùng
+  nodes.set(t.id, node);
+}
+
+function applyEvents(list) {
+  for (const e of list) {
+    if (e.t === "begin") {
+      if (!e.continued) resetTests();
+      live = e;
+      e.ids.forEach((id) => ids.add(id));
+    } else if (e.t === "start") runningTests.set(e.id, e);
+    else if (e.t === "test") applyTest(e);
+    else if (e.t === "end") {
+      e.rerun.forEach((id) => applyTest({ id, s: "rerun" }));
+      runningTests.clear();
+    }
+  }
+  renderCounts();
+}
+
+function renderCounts() {
+  const n = { passed: 0, failed: 0, flaky: 0, skipped: 0, retry: 0, rerun: 0 };
+  for (const t of tests.values()) n[t.s]++;
+  const total = ids.size;
+  const done = n.passed + n.failed + n.flaky + n.skipped;
+  setAll("total", number(total));
+  setAll("passed", number(n.passed));
+  setAll("failed", number(n.failed));
+  $("done").textContent = number(done);
+  $("left").textContent = number(total - done);
+  const percent = (count) => (total ? (100 * count) / total : 0);
+  $("meter").ariaValueNow = Math.round(percent(done));
+  [n.passed + n.flaky, n.failed, n.skipped].forEach((count, i) => {
+    $("meter").children[i].style.width = `${percent(count)}%`;
+    $("meter").children[i].style.minWidth = count ? "3px" : "0"; // vài test lỗi trong 3.000 test vẫn phải nhìn thấy được
+  });
+  const others = [n.flaky && `Chập chờn ${number(n.flaky)}`, n.skipped && `Bỏ qua ${number(n.skipped)}`, n.retry && `Đang chạy lại ${number(n.retry)}`].filter(Boolean);
+  $("others").hidden = !others.length;
+  $("others").textContent = others.join(" · ");
+
+  $("failCount").textContent = number(nodes.size);
+  $("noFailures").hidden = nodes.size > 0;
+  const flaky = [...tests.values()].filter((t) => t.s === "flaky");
+  $("flakyBox").hidden = !flaky.length;
+  $("flakyCount").textContent = number(flaky.length);
+  if ($("flaky").childElementCount !== flaky.length) $("flaky").replaceChildren(...flaky.map((t) => failureNode(t)));
+
+  $("runningCount").textContent = number(runningTests.size);
+  $("running").replaceChildren(...[...runningTests.values()].map((t) => testRow("now", "RUNNING", `[${t.project}]`, t.at, t.title)));
+  for (const node of $("running").children) applyFilter(node);
+  if (follow) scrollToEnd();
+  score = total ? `✕ ${number(n.failed)} · ${number(done)}/${number(total)} - ` : "";
+}
+
+// ----- Nút bấm và trạng thái -----
+let online = false;
+let job = null;
+let info = { left: 0 };
+let targets = [];
+const isRunning = () => !!job && !job.endedAt;
+
+function statusText() {
+  if (!online) return "Mất kết nối";
+  if (!job) return "Sẵn sàng";
+  if (isRunning()) {
+    const what = job.stopping ? "Đang dừng, chờ ghi báo cáo..." : job.action === "login" ? "Đang đăng nhập..." : "Đang chạy test...";
+    return `${what} (${duration(Date.now() - job.startedAt)}, lúc ${time(job.startedAt)})`;
+  }
+  const what = job.stopping ? "Đã dừng" : job.code ? `Kết thúc, mã thoát ${job.code}` : "Xong";
+  return `${what} (${duration(job.endedAt - job.startedAt)}, lúc ${time(job.endedAt)})`;
+}
+
+function renderStatus() {
+  const running = online && isRunning();
+  $("login").disabled = $("run").disabled = $("target").disabled = $("full").disabled = !online || running;
+  $("continue").disabled = !online || running || !info.left;
+  $("continueText").textContent = info.left ? `Continue (còn ${number(info.left)})` : "Continue";
+  const canForce = running && job.stopping && Date.now() - job.stopping > FORCE_AFTER_MS;
+  $("stop").disabled = !running || (!!job.stopping && !canForce);
+  $("stopText").textContent = canForce ? "Buộc dừng" : "Stop";
+  $("status").textContent = statusText();
+  $("status").title = job ? [job.command, job.note].filter(Boolean).join(", ") : "";
+  $("toEndText").textContent = running ? "Xuống cuối • Live" : "Xuống cuối";
+
+  $("banner").hidden = online && !(running && job.action === "login");
+  $("banner").className = online ? "" : "offline";
+  $("banner").textContent = online
+    ? "Cửa sổ Chrome đang mở: nhập tài khoản, bấm Login, qua captcha. Thấy màn nhập mã 2FA thì ĐÓNG cửa sổ Chrome, phần còn lại tự chạy."
+    : "Mất kết nối tới server. Mở lại panel.cmd hoặc chạy npm run start, trang này sẽ tự kết nối lại.";
+
+  // Lượt đang chạy thì hiện đúng cấu hình của nó, còn lại theo mục đang chọn
+  const { workers, project } = (running && live) || targets.find((t) => t.value === $("target").value) || {};
+  const workersText = workers ? `${workers} ${workers > 1 ? "Workers" : "Worker"}` : "";
+  $("host").textContent = location.host;
+  $("online").className = `dot ${online ? "on" : "off"}`;
+  $("setup").textContent = [workersText, { chromium: "Chromium", api: "API" }[project] || project].filter(Boolean).join(" • ");
+  $("workers").replaceChildren(icon("people"), workersText);
+
+  // Đang chạy thì hiện nơi lượt đó chạy vào, dù .env vừa được sửa
+  const site = (running ? job : info).site;
+  if (site) {
+    const api = project === "api";
+    $("site").textContent = api ? `${site.apiUrl.replace(/^https?:\/\//, "")} (API)` : site.domain;
+    $("site").title = `${api ? "API_BASE_URL" : "BO_DOMAIN"} trong .env`;
+  }
+  document.title = score + $("site").textContent;
+
+  const until = info.sessionUntil;
+  const alive = until > Date.now();
+  $("sessionDot").className = `dot ${alive ? "on" : until ? "off" : ""}`;
+  $("session").textContent = !until ? "Session: chưa đọc được" : alive ? `Session: ${time(until)} ${new Date(until).toLocaleDateString("vi-VN")}` : "Session: đã hết hạn";
+  $("full").checked = JSON.parse(sessionStorage.getItem("full")) ?? !!info.full;
+  $("fullText").textContent = $("full").checked ? "Có ghi dữ liệu thật" : "Không ghi dữ liệu thật";
+}
+
+function renderTargets() {
+  const group = (label, items) => el("optgroup", { label }, ...items.map((t) => el("option", { value: t.value, textContent: t.label })));
+  const wanted = $("target").value || localStorage.getItem("target") || "test:ui";
+  const ui = targets.filter((t) => !t.api);
+  const api = targets.filter((t) => t.api);
+  const isAll = (t) => /^test:\w+$/.test(t.value); // test:ui, test:api
+  $("target").replaceChildren(group("Chạy tất cả", [...ui, ...api].filter(isAll)), group("Theo nhóm màn hình", targets.filter((t) => !t.file && !isAll(t))), group("Từng file giao diện", ui.filter((t) => t.file)), group("Từng file API", api.filter((t) => t.file)));
+  $("target").value = targets.some((t) => t.value === wanted) ? wanted : "test:ui";
+}
+
+async function post(url, body) {
+  const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+  if (response && !response.ok) addLog(`✘ ${(await response.json().catch(() => ({}))).error || `HTTP ${response.status}, thử tắt panel rồi mở lại`}\n`);
+}
+$("login").onclick = () => post("/api/command", { action: "login" });
+$("continue").onclick = () => post("/api/command", { action: "continue", full: $("full").checked });
+$("run").onclick = () => post("/api/command", { action: "run", target: $("target").value, full: $("full").checked });
+$("stop").onclick = () => {
+  const force = !!job.stopping;
+  if (force && !confirm("Tắt ngang lượt chạy? Báo cáo và danh sách chạy tiếp của lượt này sẽ không được ghi.")) return;
+  post("/api/stop", { force });
+};
+$("target").onchange = () => {
+  localStorage.setItem("target", $("target").value);
+  renderStatus();
+};
+$("full").onchange = () => {
+  sessionStorage.setItem("full", $("full").checked); // nhớ khi tải lại trang; mở tab mới thì lại theo .env
+  renderStatus();
+};
+
+// ----- Nhận dữ liệu từ server -----
+const stream = new EventSource("/api/stream");
+const on = (name, handle) => stream.addEventListener(name, (e) => handle(JSON.parse(e.data)));
+on("hello", (data) => {
+  online = true;
+  ({ job, info, targets } = data);
+  renderTargets();
+  clearLog();
+  addLog(data.log);
+  resetTests();
+  applyEvents(data.events);
+  scrollToEnd();
+  renderStatus();
+});
+on("job", (data) => {
+  job = data;
+  // Bị tắt ngang thì không có sự kiện "end"
+  if (!isRunning()) runningTests.clear();
+  renderCounts();
+  renderStatus();
+});
+on("info", (data) => { info = data; renderStatus(); });
+on("log", addLog);
+on("live", (events) => { applyEvents(events); renderStatus(); });
+on("live-reset", () => { resetTests(); renderCounts(); });
+stream.onerror = () => { online = false; renderStatus(); };
+setInterval(renderStatus, 1000);
+renderCounts();
+renderStatus();
+</script>
+</body>
+</html>

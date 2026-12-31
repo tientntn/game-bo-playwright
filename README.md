@@ -37,6 +37,12 @@ npm run test:ui // full (tất cả nhóm trên)
 // Test đỏ đúng lúc token hết hạn chưa tính là lỗi (không có trong failures.md), lệnh này cũng chạy lại các test đó:
 npm run continue
 
+// Trang điều khiển trên trình duyệt (http://127.0.0.1:4600), thay cho gõ lệnh: nút Login / Run / Continue / Stop, output terminal, số đạt / lỗi và
+// danh sách test lỗi theo thời gian thực. Giữ cửa sổ terminal của lệnh này mở trong lúc dùng. Đổi cổng: PANEL_PORT trong .env.
+// Công tắc RUN FULL TESTS bật / tắt cờ này cho lượt chạy đó (mặc định theo .env, không sửa file .env). Chọn "Tất cả API" để chạy npm run test:api.
+// Hoặc bấm đúp file panel.cmd ở thư mục gốc, không cần mở terminal trước:
+npm run start
+
 // API tests (tests/api) - test cho AlizeGames.BO.API (D:\Net\bo_backend\AlizeGames.BO.API)
 // Cấu hình tài khoản/base URL trong .env: API_BASE_URL, API_LOGIN_CODE, API_USERNAME, API_PASSWORD
 

@@ -80,6 +80,8 @@ module.exports = defineConfig({
     ["./tests/helpers/history-reporter.js"],
     // Mất phiên giữa chừng thì dừng ngay và nhớ phần còn lại; đăng nhập lại (npm run login) rồi chạy tiếp bằng: npm run continue
     ["./tests/helpers/continue-reporter.js"],
+    // Kết quả từng test theo thời gian thực cho trang điều khiển trên trình duyệt (npm run start). Đặt cuối để .continue.txt đã được cập nhật
+    ["./tests/helpers/live-reporter.js"],
   ],
   // expect(...) fail sau 10s (mặc định 5s) - test.setTimeout() trong spec vẫn giữ nguyên cho luồng dài.
   expect: { timeout: 10_000 },

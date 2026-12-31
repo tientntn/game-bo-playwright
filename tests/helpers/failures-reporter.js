@@ -734,3 +734,4 @@ class FailuresReporter {
 
 module.exports = FailuresReporter;
 module.exports.explainError = explainError; // để kiểm tra định dạng lỗi mà không cần chạy test
+Object.assign(module.exports, { CATEGORIES, classify, evidenceOf, screenOf, screenshotOf }); // dùng chung với live-reporter.js
