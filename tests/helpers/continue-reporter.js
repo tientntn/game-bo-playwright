@@ -56,7 +56,7 @@ function serialGroup(test) {
 
 // Phần chưa xong của 1 lượt chạy:
 //   lostAt  lúc mất phiên (null nếu không mất phiên)
-//   broken  Set test bị ngắt / đỏ vì mất phiên hoặc đỏ đúng lúc token hết hạn -> chưa chắc là lỗi thật, failures.md bỏ qua
+//   broken  Set test bị ngắt / chưa kịp chạy lại / đỏ vì mất phiên hoặc đỏ đúng lúc token hết hạn -> chưa chắc là lỗi thật, failures.md bỏ qua
 //   todo    Set test phải chạy tiếp = broken + chưa chạy + cả nhóm serial đang dở
 //   groups  nhóm serial đang dở (có thể còn sót dữ liệu QA)
 function unfinished(suite) {
@@ -70,6 +70,8 @@ function unfinished(suite) {
     tests.filter((t) => {
       const r = t.results.at(-1);
       if (!r || r.status === "passed" || r.status === "skipped") return false;
+      // Đỏ rồi lượt chạy bị dừng trước khi kịp chạy lại (retries): chưa biết là lỗi thật hay chập chờn
+      if (r.status !== t.expectedStatus && r.retry < t.retries) return true;
       return r.status === "interrupted" || isFalseAlarm(r) || (lostAt !== null && endOf(r) >= lostAt - DETECT_MS);
     }),
   );
